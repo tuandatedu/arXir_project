@@ -1,0 +1,6 @@
+﻿range,drive_dataset_pairs_url,drive_size_bytes,source_pairs,old_global5_source_pairs,queries_with_pairs,unresolved_unknown_queries,gt_outside_candidate_pool,original_train_pairs,original_valid_pairs,original_test_pairs
+R1,https://drive.google.com/file/d/13MCZNZ50xt872vQCLs2-IGZIwGZlTdPK/view,41481039,4193485,4197246,142240,1971,1,4182142,4084,7259
+R2,https://drive.google.com/file/d/1mvQtesxHK4EsrfIEsjPYtmVbpf-Lhlln/view,45986092,4616907,4612426,164534,1109,0,4606287,4726,5894
+R3,https://drive.google.com/file/d/1eROF7VOO8O5YZ4JHSk5PhKV186NoT1Hu/view,48146653,4907963,4833297,163380,1787,0,4886019,9180,12764
+R4,https://drive.google.com/file/d/1pcKTKpothlGJ7SjOpffl3Jhb2uWCJf83/view,43980254,4472722,4443094,155029,927,0,4462970,5202,4550
+R5,https://drive.google.com/file/d/1AYFE6whHXHABO4Um1pQLq9bQ5r7wkpx/view,51651944,5233949,5145083,170542,1379,0,5223601,3164,7184

@@ -1,0 +1,86 @@
+{
+  "status": "PASS",
+  "protocol_id": "M3_GLOBAL5_PUBLICATION_SPLIT_PRETRAIN_v2_2026-11-29",
+  "scope": "5 Range latest Drive snapshots 2026-11-29",
+  "seed": "same four frozen holdout IDs retained from V1; no fresh random selection",
+  "publication_count": 18642,
+  "global_query_counts": {
+    "train": 795423,
+    "test": 54,
+    "valid": 248
+  },
+  "global_publication_counts": {
+    "train": 18638,
+    "test": 2,
+    "valid": 2
+  },
+  "sources": {
+    "R1": {
+      "path": "C:\\1_HDD\\IntroDS_M3\\arXir_project_ML\\data\\m3\\global5_input_v2\\range_1\\dataset_pairs.parquet",
+      "size_bytes": 41481039,
+      "pairs": 4193485,
+      "queries": 142240,
+      "publications": 3668,
+      "sha256": "54305473a855a9182362d2369d3ef9d0c63c5e3b611b5ed36179366e58d3716e",
+      "drive_url": "https://drive.google.com/file/d/13MCZNZ50xt872vQCLs2-IGZIwGZlTdPK/view"
+    },
+    "R2": {
+      "path": "C:\\1_HDD\\IntroDS_M3\\arXir_project_ML\\data\\m3\\global5_input_v2\\range_2\\dataset_pairs.parquet",
+      "size_bytes": 45986092,
+      "pairs": 4616907,
+      "queries": 164534,
+      "publications": 3817,
+      "sha256": "683892a2e2277d76882c0fd684c3259b0a145ed8be7a02f4845ff21de1a4eb05",
+      "drive_url": "https://drive.google.com/file/d/1mvQtesxHK4EsrfIEsjPYtmVbpf-Lhlln/view"
+    },
+    "R3": {
+      "path": "C:\\1_HDD\\IntroDS_M3\\arXir_project_ML\\data\\m3\\global5_input_v2\\range_3\\dataset_pairs.parquet",
+      "size_bytes": 48146653,
+      "pairs": 4907963,
+      "queries": 163380,
+      "publications": 3776,
+      "sha256": "4b127420f761d718dbfe66c8d14847ef707752e690a2a6e7a915af3c8d2c15ae",
+      "drive_url": "https://drive.google.com/file/d/1eROF7VOO8O5YZ4JHSk5PhKV186NoT1Hu/view"
+    },
+    "R4": {
+      "path": "C:\\1_HDD\\IntroDS_M3\\arXir_project_ML\\data\\m3\\global5_input_v2\\range_4\\dataset_pairs.parquet",
+      "size_bytes": 43980254,
+      "pairs": 4472722,
+      "queries": 155029,
+      "publications": 3591,
+      "sha256": "3bdd3cf94088db18cfa234c4fe6a36215840d02581234799f5fe30582943d0f8",
+      "drive_url": "https://drive.google.com/file/d/1pcKTKpothlGJ7SjOpffl3Jhb2uWCJf83/view"
+    },
+    "R5": {
+      "path": "C:\\1_HDD\\IntroDS_M3\\arXir_project_ML\\data\\m3\\global5_input_v2\\range_5\\dataset_pairs.parquet",
+      "size_bytes": 51651944,
+      "pairs": 5233949,
+      "queries": 170542,
+      "publications": 3790,
+      "sha256": "f2e6c1f4e559b2c5b63cc77d5a82077b0765579f7510320cd2775f46c9e149ac",
+      "drive_url": "https://drive.google.com/file/d/1AYFE6whHXHABO4Um1pQLq9bQ5r7wkpx/view"
+    }
+  },
+  "all_source_pairs": 23425026,
+  "all_source_queries": 795725,
+  "global_holdouts": {
+    "valid": [
+      "2604.00125",
+      "2604.03553"
+    ],
+    "test": [
+      "2604.01323",
+      "2603.18656"
+    ]
+  },
+  "holdout_provenance": "V1 pre-Test split (not selected from V2 performance)",
+  "previous_frozen_split_csv_sha256": "4e88d61e8c028eb5a3c4c20de174c717a59b623940b7ebddd9a88e2d0e96771b",
+  "split_csv_sha256": "95daea87143e14fd3d7011abf82fa9d144e4ad31c6d596741f4a4fd68905ef51",
+  "source_label_unverified_new_publications": 120,
+  "caveats": [
+    "New Drive data are NOT byte-identical to previous Global5 source.",
+    "Test publications were already evaluated in historical experiment. New Test must not be used to select features/models.",
+    "Manual/auto provenance for newly added Train publications is unverified unless crosschecked against data-owner labels.",
+    "Unknown queries are already excluded in provided candidate pair source; do not relabel them."
+  ]
+}
