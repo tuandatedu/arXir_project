@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import importlib
 import json
 import shutil
 import subprocess
@@ -18,7 +17,6 @@ import pytest
 
 from scripts.m3_global5_v2 import M3_GLOBAL5_PREPARE_V2 as prepare
 from scripts.m3_global5_v2 import M3_GLOBAL5_TRAIN_VALIDATE_V2 as trainer
-from scripts.m3_global5 import M3_GLOBAL5_TRAIN_VALIDATE as shared
 from scripts.m3_global5 import M3_GLOBAL5_TEST_AND_EXPORT as exporter
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,8 +142,11 @@ def test_feature_order_and_primary_are_unchanged():
     lock = json.loads((ROOT / 'results/m3_global5_v2/global5_pretest_model_lock.json').read_text())
     assert len(trainer.FEATURES) == 13
     assert 'doi_match' not in trainer.FEATURES
-    assert list(prepare.FEATURES) == trainer.FEATURES == shared.FEATURES == exporter.FEATURES == lock['features']
-    assert trainer.PRIMARY == shared.PRIMARY == lock['primary'] == 'LR13'
+    assert list(prepare.FEATURES) == trainer.FEATURES == exporter.FEATURES == lock['features']
+    assert trainer.PRIMARY == lock['primary'] == 'LR13'
+    assert exporter.evaluate_models is trainer.evaluate_models
+    assert exporter.sha is trainer.sha
+    assert exporter.require is trainer.require
 
 
 class SyntheticBinaryModel:
@@ -226,11 +227,11 @@ def test_v2_frozen_evidence_consistency_without_scoring_test():
 
 
 @pytest.mark.parametrize('entry', [
-    ['M3_GLOBAL5_V2_HANDOFF_AUDIT.py'],
     ['-m', 'scripts.m3_global5_v2.M3_GLOBAL5_HANDOFF_AUDIT_V2'],
     ['-m', 'scripts.m3_global5_v2.M3_GLOBAL5_PREPARE_V2'],
     ['-m', 'scripts.m3_global5_v2.M3_GLOBAL5_TRAIN_VALIDATE_V2'],
     ['-m', 'scripts.m3_global5.M3_GLOBAL5_TEST_AND_EXPORT'],
+    ['scripts/m3_global5/M3_GLOBAL5_TEST_AND_EXPORT.py'],
 ])
 def test_real_cli_import_and_help(entry):
     result = subprocess.run([sys.executable, '-B'] + entry + ['--help'],
@@ -264,6 +265,17 @@ def test_all_dry_run_is_exact_pipeline_without_freeze(tmp_path):
     assert commands[3][commands[3].index('--phase') + 1] == 'export'
     assert commands[4][2] == 'scripts.m3_global5_v2.M3_GLOBAL5_HANDOFF_AUDIT_V2'
     assert not any('FREEZE_INPUTS' in token for command in commands for token in command)
+    assert not (tmp_path / 'outputs').exists()
+
+
+@pytest.mark.skipif(POWERSHELL is None, reason='Windows PowerShell not available')
+def test_removed_freeze_phase_is_rejected_without_running_python(tmp_path):
+    script = tmp_path / 'run.ps1'
+    shutil.copyfile(ROOT / 'M3_GLOBAL5_V2_RUN.ps1', script)
+    result = run_ps(script, '-Phase', 'freeze', '-DryRun')
+    assert result.returncode != 0
+    assert 'freeze' in result.stderr
+    assert '[DRY-RUN]' not in result.stdout
     assert not (tmp_path / 'outputs').exists()
 
 

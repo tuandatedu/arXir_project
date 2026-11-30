@@ -55,10 +55,10 @@ của hệ thống. Không commit API keys, dữ liệu, model `.joblib` hoặc 
 ```text
 src/{common,m1_crawling,m2_parsing,m3_matching}/  # phần của các thành viên
 scripts/m3_global5_v2/                         # Prepare, Train/Valid, Handoff V2
-scripts/m3_global5/                            # shared Test/Export + lịch sử V1
+scripts/m3_global5/                            # implementation Test/Export dùng trainer V2
 configs/m3_global5_v2/                         # CSV split + manifest SHA256 bất biến
 docs/m3_global5_v2/                            # hướng dẫn ML hiện tại
-docs/history/                                 # chỉ mục thí nghiệm cũ
+docs/history/                                 # giải thích hai JSON bằng chứng V1 tối thiểu
 docs/huggingface/                              # card template, chưa phải dataset đã publish
 results/m3_global5_v2/                         # JSON kết quả đã khóa, bản sao nguyên byte
 data/m3/global5_input_v2/range_1/dataset_pairs.parquet
@@ -107,8 +107,9 @@ Các đường dẫn Windows trong manifest là lịch sử của máy chạy; t
 `train` gồm cả Validation và B1/B2 comparison; `test` kiểm model lock trước
 khi đánh giá. `all` tương đương năm phase cuối, **không chạy freeze**, và từ chối
 nếu bất kỳ output tương ứng đã tồn tại. Mặc định không truyền phase chỉ chạy
-`check`, không train. Config V2 đã có trong Git, không cần chạy lại generator
-`freeze`. Xem README ML để gọi trực tiếp từng Python module.
+`check`, không train. Config V2 đã có trong Git; generator và phase `freeze`
+đã được xóa. Tái lập bằng Prepare từ năm input đúng hash và split đã khóa.
+Xem README ML để gọi trực tiếp từng Python module.
 
 **Không dùng `src.m3_matching.run_m3` làm entrypoint ML:** module đó và exporter
 Hugging Face tổng thể vẫn có stub. Hướng dẫn cũ trong tài liệu thành viên không
@@ -153,5 +154,6 @@ bằng `.gitattributes`, kể cả trên Linux.
 cùng manifests/model lock và kết quả audit; xem [schema và tái lập](docs/m3_global5_v2/README.md).
 [MERGE_READINESS.md](MERGE_READINESS.md) ghi KEEP/ARCHIVE/DELETE, tests và việc
 phối hợp Hugging Face. Nhánh này **chưa merge vào main**, chưa tuyên bố dataset
-đã publish. Thí nghiệm Range1 và Global5 V1 nằm trong
-[chỉ mục lịch sử](docs/history/README.md), không dùng thay kết quả V2.
+đã publish. Scripts thí nghiệm Range1/V1 đã xóa khỏi nhánh hiện tại; Git vẫn
+lưu lịch sử. [Bằng chứng V1 tối thiểu](docs/history/README.md) giải thích việc
+Test đã từng được xem, không dùng thay kết quả V2.

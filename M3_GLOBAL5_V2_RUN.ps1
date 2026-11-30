@@ -1,6 +1,6 @@
-# Default: read-only source checks. `all` never re-runs `freeze`.
+# Default: read-only source checks. Frozen configuration is already committed.
 param(
-    [ValidateSet('check','freeze','prepare','train','test','export','audit','all')]
+    [ValidateSet('check','prepare','train','test','export','audit','all')]
     [string]$Phase = 'check',
     [ValidateRange(1,32)][int]$NumThreads = 4,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]*$')][string]$RunId = 'v2_01',
@@ -76,16 +76,9 @@ function Audit-Global5 {
 }
 Push-Location $PSScriptRoot
 try {
-    if ($Phase -ne 'freeze') { Assert-FrozenConfig }
+    Assert-FrozenConfig
     switch ($Phase) {
         'check' { Prepare-Global5 -CheckOnly }
-        'freeze' {
-            # Historical generator; never part of normal V2 reproduction.
-            foreach ($path in @($split,$manifest,
-                '.\scripts\m3_global5_v2\M3_GLOBAL5_PREPARE_V2.py',
-                '.\scripts\m3_global5_v2\M3_GLOBAL5_TRAIN_VALIDATE_V2.py')) { Assert-NewOutput $path }
-            Invoke-Python -Arguments @('.\M3_GLOBAL5_V2_FREEZE_INPUTS_AND_PATCH.py','--repo','.')
-        }
         'prepare' { Assert-NewOutput $prep; Prepare-Global5 }
         'train' { Assert-NewOutput $models; Train-Global5 }
         'test' { Assert-NewOutput $test; Test-Global5 }

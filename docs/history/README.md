@@ -1,33 +1,25 @@
-# Chỉ mục lịch sử M3 — không phải pipeline hiện tại
+# Bằng chứng lịch sử tối thiểu — Global5 V1
 
-Pipeline canonical là [Global5 V2](../m3_global5_v2/README.md). Phân loại theo
-file: [FILE_CLASSIFICATION.csv](../m3_global5_v2/FILE_CLASSIFICATION.csv).
+Pipeline hiện tại: [Global5 V2](../m3_global5_v2/README.md). Các scripts
+Range1/V1, generator, audits trùng và hướng dẫn cũ đã được **git rm**;
+không chuyển sang thư mục experiments hoặc giữ bản sao khác.
 
-## ARCHIVE được giữ tại đường dẫn cũ
+Chỉ giữ hai JSON V1, nguyên byte:
 
-| Nhóm | Files / lý do giữ |
+| Bằng chứng | Lý do cần giữ |
 | --- | --- |
-| Range1 | `M3_RANGE1_V2_MODEL.py`, `M3_R1_HARD_VALID_PREPARE.py`, `M3_R1_HARD_VALID_TRAIN_COMPARE.py`, `M3_R1_HARD_VALID_EVAL_RESUME.py`, `M3_R1_LR13_FEATURE_ABLATION.py`, `M3_R1_TRAIN_DIFFICULTY_AUDIT.py` |
-| Audits cũ | `M3_GLOBAL5_PREDICTIONS_AUDIT_READONLY.py`, `M3_GLOBAL5_PREDICTIONS_AUDIT_READONLY_V2.py` |
-| Generator snapshot V2 | `M3_GLOBAL5_V2_FREEZE_INPUTS_AND_PATCH.py`, `M3_GLOBAL5_V2_LATEST_DRIVE_SOURCE_INVENTORY.csv`; không phải bước của `all` |
-| Global5 V1 | `configs/m3_global5/`, `results/m3_global5/`, `docs/m3_global5/README.md`, `scripts/m3_global5/M3_GLOBAL5_PREPARE_READONLY.py` |
+| [Model lock trước Test](../../results/m3_global5/global5_pretest_model_lock.json) | Ghi lại LR13 được chọn làm primary trước Test, 13 features và Validation lịch sử. Đây là provenance của quyết định, không phải model lock V2. |
+| [Test metrics V1](../../results/m3_global5/global5_test_metrics.json) | Xác nhận hai Test publications `2604.01323` và `2603.18656` đã được đánh giá trước V2; không thể gọi Test V2 là blind Test mới. |
 
-Không xóa hoặc tự di chuyển các files này vì CLI, imports, manifests và mô tả
-run cũ có thể tham chiếu đúng tên gốc. Giữ đường dẫn để truy vết; ARCHIVE nói về
-vai trò lịch sử, không có nghĩa đã đổi byte nguồn/artifacts đã khóa.
+Test contract chỉ đọc hai JSON này để kiểm provenance và holdout identities,
+không tính lại Test MRR. Chúng không tham gia Prepare, Train hoặc inference V2.
+Không giữ V1 prepared/predictions manifests, split CSV hoặc query-level CSVs:
+không cần tái lập V1 để chạy V2; các liên kết hash cũ trong JSON là thông tin
+lịch sử, không phải paths bắt buộc của pipeline hiện tại.
 
-Hai files namespace V1 vẫn **KEEP/shared** cho V2:
-`scripts/m3_global5/M3_GLOBAL5_TEST_AND_EXPORT.py` và module
-`M3_GLOBAL5_TRAIN_VALIDATE.py` nó import để lấy FEATURES/evaluate_models.
-Không di chuyển chúng làm gãy imports/contract tests. V1 prepare còn được
-generator lịch sử đọc như template; không dùng thay V2 prepare có preflight SHA.
-
-## Hướng dẫn được lưu riêng
-
-[Hướng dẫn V2 ban đầu](M3_GLOBAL5_V2_HUONG_DAN_HOAN_THANH_2026-11-29.md) giữ
-nguyên nội dung lúc viết, gồm câu “chưa thực thi”. Nó không phản ánh trạng thái
-PASS sau đó. Guide tại root hiện trỏ sang README V2 mới.
-
-**DELETE: không có file nguồn nào bị xóa vĩnh viễn.** Chưa có bằng chứng đủ
-chắc để bỏ entrypoints lịch sử/artifacts đã khóa. Không phục hồi ZIP, dataset,
-model hay outputs lớn từng được dọn ở commit trước.
+Toàn bộ source/bằng chứng trước cleanup vẫn xem được ở commit
+[`b19d58c`](https://github.com/tuandatedu/arXir_project/tree/b19d58cba94c649579a7a4875b4d3956647b5faa).
+Ví dụ chỉ đọc: `git show b19d58c:<path-cũ>`.
+[MERGE_READINESS](../../MERGE_READINESS.md) và
+[FILE_CLASSIFICATION.csv](../m3_global5_v2/FILE_CLASSIFICATION.csv) ghi đủ các
+files đã xóa, thay thế và lý do. Không dùng số liệu V1 thay cho kết quả V2.

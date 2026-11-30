@@ -13,10 +13,10 @@ This script NEVER selects a model from Test performance.
 from __future__ import annotations
 import argparse,collections,csv,hashlib,heapq,json,math
 from pathlib import Path
-if __package__:
-    from .M3_GLOBAL5_TRAIN_VALIDATE import FEATURES, META, evaluate_models, sha, require
-else:  # supports 'python scripts/m3_global5/M3_GLOBAL5_TEST_AND_EXPORT.py'
-    from M3_GLOBAL5_TRAIN_VALIDATE import FEATURES, META, evaluate_models, sha, require
+if not __package__:  # also supports direct script invocation from any working directory
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.m3_global5_v2.M3_GLOBAL5_TRAIN_VALIDATE_V2 import FEATURES, META, evaluate_models, sha, require
 
 SCHEMA_COLS=['arxiv_id','partition','citation_key','groundtruth_arxiv_id','cand_1','cand_2','cand_3','cand_4','cand_5']
 PARTS=('train','valid','test')

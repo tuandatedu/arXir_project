@@ -1,8 +1,6 @@
 """Small, isolated tests. Never load the real multi-million-pair data or Test labels to fit."""
 from __future__ import annotations
 
-import csv
-import hashlib
 import json
 from pathlib import Path
 
@@ -10,10 +8,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from scripts.m3_global5.M3_GLOBAL5_TRAIN_VALIDATE import FEATURES, evaluate_models
+from scripts.m3_global5_v2.M3_GLOBAL5_TRAIN_VALIDATE_V2 import FEATURES, evaluate_models
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "configs/m3_global5"
+CONFIG = ROOT / "configs/m3_global5_v2"
 RESULTS = ROOT / "results/m3_global5"
 
 
@@ -84,39 +82,14 @@ def test_inconsistent_pair_labels_are_rejected():
         evaluate_models(pd.DataFrame(data), models())
 
 
-def test_frozen_split_and_manifests_agree():
-    sm = json.loads((CONFIG / "global5_split_manifest.json").read_text(encoding="utf-8"))
-    dp = json.loads((RESULTS / "global5_prepared_manifest.json").read_text(encoding="utf-8"))
-    ml = json.loads((RESULTS / "global5_pretest_model_lock.json").read_text(encoding="utf-8"))
-    tt = json.loads((RESULTS / "global5_test_metrics.json").read_text(encoding="utf-8"))
-    pp = json.loads((RESULTS / "global5_predictions_manifest.json").read_text(encoding="utf-8"))
-    split_hash = hashlib.sha256((CONFIG / "global5_publication_split.csv").read_bytes()).hexdigest()
-    assert split_hash == sm["split_csv_sha256"], "Split bytes were changed by Git line ending conversion"
-    assert sm["status"] == dp["status"] == ml["status"] == tt["status"] == pp["status"] == "PASS"
-    assert sm["split_csv_sha256"] == dp["split_csv_sha256"] == ml["global5_split_csv_sha256"] == pp["split_csv_sha256"]
-    assert ml["models"]["LR13"]["sha256"] == pp["model_sha256"]
-    assert dp["partition"]["test"]["sha256"] == tt["test_sha256"]
-    assert dp["partition"]["train"]["sha256"] == ml["train_sha256"]
-    assert dp["partition"]["valid"]["sha256"] == ml["valid_sha256"]
-    assert dp["all_pairs"] == sum(dp["partition"][p]["pairs"] for p in ("train", "valid", "test")) == 23_231_146
-    assert dp["all_queries"] == pp["predictions_rows"] == 790_862
-    assert pp["partition_query_counts"] == {p: dp["partition"][p]["queries"] for p in ("train", "valid", "test")}
-    assert len(pp["schema"]) == 9 and pp["schema"][-1] == "cand_5"
-    assert pp["predictions_sha256"] == "db02fd5eb79b06b1d67ac4cae619fce49523f066372dd630a2986b732d18f5e1"
-    assert ml["test_was_not_opened"] is True and tt["test_decision_tuning"] is False
-    assert sm["global_holdouts"] == {"test": ["2604.01323", "2603.18656"], "valid": ["2604.00125", "2604.03553"]}
-    with (CONFIG / "global5_publication_split.csv").open(encoding="utf-8-sig", newline="") as f:
-        rows = list(csv.DictReader(f))
-    assert len(rows) == 18_523 and len({r["arxiv_id"] for r in rows}) == 18_523
-    assert sum(r["partition"] == "test" for r in rows) == 2
-    assert sum(r["partition"] == "valid" for r in rows) == 2
-    assert sum(r["partition"] == "train" for r in rows) == 18_519
-
-
-def test_test_four_methods_are_identical_but_not_reinterpreted_as_accuracy():
+def test_minimal_v1_evidence_documents_previous_test_exposure():
+    lock = json.loads((RESULTS / "global5_pretest_model_lock.json").read_text(encoding="utf-8"))
     test = json.loads((RESULTS / "global5_test_metrics.json").read_text(encoding="utf-8"))
-    values = [test["by_method"][m]["mrr_at_5_all"] for m in ["B1", "B2", "LR13", "LGBM13"]]
-    assert values == pytest.approx([53 / 59] * 4)
-    assert test["by_method"]["LR13"]["gt_null_queries"] == 6
-    assert test["per_source_publication"]["manual"]["queries"] == 25
-    assert test["per_source_publication"]["auto"]["queries"] == 34
+    split = json.loads((CONFIG / "global5_split_manifest_v2.json").read_text(encoding="utf-8"))
+    assert lock["status"] == test["status"] == "PASS"
+    assert lock["primary"] == test["primary"] == "LR13"
+    assert lock["features"] == FEATURES
+    assert lock["test_was_not_opened"] is True
+    assert test["test_decision_tuning"] is False
+    seen = {x["publication"] for x in test["per_source_publication"].values()}
+    assert seen == set(split["global_holdouts"]["test"])

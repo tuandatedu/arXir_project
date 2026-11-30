@@ -117,9 +117,9 @@ Nếu execution policy chặn script, chạy riêng tiến trình, ví dụ:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\M3_GLOBAL5_V2_RUN.ps1 -Phase check
 ```
 
-Không cần chạy `freeze`: config/code V2 đã được commit. Phase này giữ cho tương
-thích lịch sử, tách khỏi `all` và từ chối khi config/scripts đã tồn tại. Generator
-ban đầu là tool tạo snapshot, không phải bước tái lập thông thường.
+Generator và phase `freeze` đã được xóa. Config/code V2 đã có trong Git;
+khả năng tái lập được giữ bằng năm nguồn đúng SHA256, split/manifest đã khóa
+và Prepare V2. `-Phase freeze` bị từ chối, không sinh lại code hoặc chọn lại split.
 
 ### Các phase độc lập
 
@@ -164,10 +164,12 @@ $models = '.\outputs\global5_models_v2_repro_01'
 & $py -m scripts.m3_global5_v2.M3_GLOBAL5_HANDOFF_AUDIT_V2 --repo . --prepared-dir $prep --model-dir $models --test-dir .\outputs\global5_test_v2_repro_01 --pred-dir .\outputs\global5_predictions_v2_repro_01 --report-dir .\outputs\global5_handoff_audit_v2_repro_01
 ```
 
-Test/Export nằm ở namespace `scripts.m3_global5` vì là implementation dùng
-chung V1/V2, không có nghĩa đang chọn dữ liệu V1. Tham số dirs/split/manifest
-quyết định snapshot. Wrapper cũ `M3_GLOBAL5_V2_HANDOFF_AUDIT.py` vẫn gọi được
-cùng implementation canonical, để không phá lệnh bàn giao trước.
+Test/Export giữ namespace `scripts.m3_global5` để giữ CLI đang vận hành,
+nhưng import trực tiếp FEATURES/META/evaluation/hash/guard helpers từ trainer V2.
+Các helpers được kiểm AST tương đương với V1 trước khi xóa trainer cũ; không
+đổi cách tính điểm, MRR hoặc parameters. Tham số dirs/split/manifest quyết định
+snapshot. Handoff chỉ còn module canonical `scripts.m3_global5_v2.M3_GLOBAL5_HANDOFF_AUDIT_V2`;
+wrapper root đã xóa. Các lệnh trong tài liệu này gọi implementation còn tồn tại.
 
 Để audit lại artifacts V2 đã có, chọn **report directory mới**:
 
