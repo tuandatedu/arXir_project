@@ -1,5 +1,10 @@
 # M3 Global5 — Machine Learning & Evaluation (scope: model-owner only)
 
+> **Lịch sử Global5 V1.** Pipeline hiện tại và số liệu mới nằm trong
+> [README Global5 V2](../m3_global5_v2/README.md).
+> Test/Export và hàm evaluation ở namespace V1 vẫn được V2 dùng chung;
+> không di chuyển các module này khi chưa sửa mọi import và contract test.
+
 This folder documents the **ML and evaluation** deliverable. Data cleaning, labels,
 feature extraction and candidate-pair construction are **owned by the data preparation teammate(s)**
 and remain in `src/m3_matching/`. We consume their frozen `dataset_pairs.parquet`.

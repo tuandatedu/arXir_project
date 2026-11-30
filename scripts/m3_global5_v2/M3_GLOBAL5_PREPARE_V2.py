@@ -6,10 +6,11 @@ Writes a new, immutable global Train/Valid/Test snapshot. Never modifies inputs.
 The four holdout publication IDs and every other publication assignment are
 pinned in global5_publication_split.csv and SHA256-pinned by split manifest.
 
-Usage: python M3_GLOBAL5_PREPARE_READONLY.py --split global5_publication_split.csv \
-  --manifest global5_split_manifest.json --r1 RANGE1/dataset_pairs.parquet \
+Usage: python -m scripts.m3_global5_v2.M3_GLOBAL5_PREPARE_V2 \
+  --split configs/m3_global5_v2/global5_publication_split_v2.csv \
+  --manifest configs/m3_global5_v2/global5_split_manifest_v2.json --r1 RANGE1/dataset_pairs.parquet \
   --r2 RANGE2/dataset_pairs.parquet --r3 ... --r4 ... --r5 ... \
-  --out-dir outputs/global5_prepared_01
+  --out-dir outputs/global5_prepared_v2_01 [--check-only]
 """
 from __future__ import annotations
 import argparse, collections, csv, hashlib, json, math
@@ -30,6 +31,27 @@ def sha(path):
         for b in iter(lambda:f.read(4*1024*1024),b''):h.update(b)
     return h.hexdigest()
 
+def validate_sources(paths, manifest, out_dir):
+    """Verify every frozen input before importing Arrow or creating output."""
+    require(set(paths)==set(SIZE_EXPECTED), 'Exactly five Range sources are required')
+    require(len(set(paths.values()))==5, 'Input dataset paths not distinct')
+    sources=manifest.get('sources',{})
+    hashes={}
+    for ran,src in paths.items():
+        record=sources.get(ran,{})
+        expected=record.get('sha256')
+        require(isinstance(expected,str) and len(expected)==64 and
+                all(c in '0123456789abcdef' for c in expected.lower()),
+                f'{ran} missing or invalid frozen SHA256')
+        require(record.get('size_bytes')==SIZE_EXPECTED[ran], f'{ran} manifest size changed')
+        require(src.is_file(),f'Missing input {ran}: {src}')
+        require(src.name=='dataset_pairs.parquet',f'{ran} input must be FULL dataset_pairs.parquet, not train/valid/test')
+        require(src.stat().st_size==SIZE_EXPECTED[ran],f'{ran} source size differs from frozen Drive snapshot; check file version')
+        require(not out_dir.resolve().is_relative_to(src.parent), 'Never create output inside source directory')
+        hashes[ran]=sha(src)
+        require(hashes[ran]==expected.lower(),f'{ran} source SHA256 differs from frozen manifest; refusing changed input')
+    return hashes
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--split',required=True,type=Path)
@@ -37,7 +59,9 @@ def main():
     for i in range(1,6): p.add_argument(f'--r{i}',required=True,type=Path)
     p.add_argument('--out-dir',required=True,type=Path)
     p.add_argument('--batch-size',type=int,default=75000)
-    a=p.parse_args(); require(a.batch_size>0,'batch_size > 0');require(not a.out_dir.exists(),'Refusing to overwrite existing output')
+    p.add_argument('--check-only',action='store_true',help='Verify split and five source SHA256 values; write nothing')
+    a=p.parse_args(); require(a.batch_size>0,'batch_size > 0')
+    if not a.check_only:require(not a.out_dir.exists(),'Refusing to overwrite existing output')
     require(a.split.is_file() and a.manifest.is_file(),'Missing frozen split manifest/CSV')
     man=json.loads(a.manifest.read_text(encoding='utf-8-sig'))
     require(man.get('status')=='PASS' and man.get('protocol_id')=='M3_GLOBAL5_PUBLICATION_SPLIT_PRETRAIN_v2_2026-11-29','Wrong split manifest')
@@ -53,12 +77,10 @@ def main():
         require({pub[k]['label_source'] for k in parts[part]}=={'manual','auto'},'Holdout source composition wrong')
         require(all(pub[k]['old_partition']=='train' and pub[k]['range']!='R1' for k in parts[part]),'Test/Valid is not fresh')
     paths={f'R{i}':getattr(a,f'r{i}').resolve() for i in range(1,6)}
-    require(len(set(paths.values()))==5,'Input dataset paths not distinct')
-    for ran,src in paths.items():
-        require(src.is_file(),f'Missing input {ran}: {src}')
-        require(src.name=='dataset_pairs.parquet',f'{ran} input must be FULL dataset_pairs.parquet, not train/valid/test')
-        require(src.stat().st_size==SIZE_EXPECTED[ran],f'{ran} source size differs from frozen Drive snapshot; check file version')
-        require(not a.out_dir.resolve().is_relative_to(src.parent), 'Never create output inside source directory')
+    source_hashes=validate_sources(paths,man,a.out_dir)
+    if a.check_only:
+        print('[PASS] Frozen split and all five source SHA256 values verified; no output written',flush=True)
+        return
     import numpy as np
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -111,7 +133,9 @@ def main():
                         writers[part]=pq.ParquetWriter(a.out_dir/f'{part}_pairs.parquet',chunk.schema,compression='zstd')
                     writers[part].write_table(chunk)
                     partition_pairs[part]+=chunk.num_rows
-            input_summ[ran]={'path':str(src),'size_bytes':src.stat().st_size,'sha256':sha(src),'pairs':source_count,'publications':len(byran[ran])}
+            final_hash=sha(src)
+            require(final_hash==source_hashes[ran],f'{ran} source changed during Prepare')
+            input_summ[ran]={'path':str(src),'size_bytes':src.stat().st_size,'sha256':final_hash,'pairs':source_count,'publications':len(byran[ran])}
             print(f'[PASS] {ran}: {source_count:,} candidate pairs; all source memberships/old partitions checked',flush=True)
         for writer in writers.values():writer.close()
         writers.clear()

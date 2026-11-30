@@ -1,121 +1,157 @@
-# arXiv Project (HCMUS Intro-DS)
+# arXiv Project — BibTeX–Reference Matching
 
-Group skeleton for the three milestones in
-<https://hcmus-cs-ta.github.io/lab-book/intro-ds/statement/>.
+Dự án Intro to Data Science gồm ba milestone: thu thập tài liệu arXiv và
+references (M1), phân tích LaTeX/BibTeX (M2), rồi ghép từng BibTeX entry với
+reference có arXiv ID trong cùng publication (M3).
 
-This repository contains the group's cumulative implementation. M3 tasks 1–6
-(cleaning, manual/auto labelling, 14 pair features, training-pair dataset, and
-paper-level split) are implemented in `src/m3_matching/`; the model-serving
-steps (`model.py`, `evaluate.py`, `tables.py`) remain stubs for the next member.
-See [`src/m3_matching/MATCHING_M3.md`](src/m3_matching/MATCHING_M3.md) for the
-hand-off format and run instructions.
+[Statement M3 chính thức](https://hcmus-cs-ta.github.io/lab-book/intro-ds/statement/matching/)
+quy định Top-5, MRR@5 và sáu bảng Parquet của dataset cuối cùng.
 
-| Milestone | Goal | Hugging Face tables |
+## Phân công và tài liệu
+
+| Phần | Code / trách nhiệm | Tài liệu |
 | --- | --- | --- |
-| M1 | Resolve assigned arXiv IDs, every version’s `.tex`/`.bib`, Semantic Scholar refs | `papers`, `references` |
-| M2 | Compilation path, hierarchy, cleanup, BibTeX, dedup across versions | `elements`, `hierarchy`, `bibtex` |
-| M3 | Clean, label, features, model, **MRR@5**, publish Parquet | `predictions` (+ export of all six) |
+| M1 | `src/m1_crawling/`: metadata, mọi version `.tex/.bib`, references Semantic Scholar | [README M1](src/m1_crawling/README.md) |
+| M2 | `src/m2_parsing/`: đường biên dịch, hierarchy, cleanup, BibTeX và dedup | [README M2](src/m2_parsing/README.md) |
+| M3 dữ liệu | `src/m3_matching/`: Cleaning, Labeling, 14 Features và candidate-pair datasets, do thành viên dữ liệu phụ trách | [README M3 dữ liệu](src/m3_matching/README.md) |
+| M3 mô hình | `scripts/m3_global5_v2/`: Prepare theo split đã khóa, LR13, LightGBM13, Validation/Test, Top-5 và handoff | [README ML Global5 V2](docs/m3_global5_v2/README.md) |
+| Utils / schema | `src/common/`: ID, I/O, schema phẳng và đo tài nguyên | [README chung](src/common/README.md) |
+| Hugging Face | Thành viên xuất bản tích hợp năm bảng M1/M2 với `predictions` của ML | [Checklist + dataset card](docs/huggingface/README.md) |
 
-## Environment
+Phần ML dùng các feature/nhãn do upstream bàn giao, không nhận là tác giả
+Cleaning, Labeling hoặc Feature Engineering. Không đưa references thiếu
+arXiv ID vào pool M3. Công trình đúng nằm ngoài pool vẫn có thể không ghép được.
 
-Python **3.10+**.
+## Môi trường
 
-```bash
-python -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\Activate.ps1
-python -m pip install -r src/requirements.txt
+Code ML dùng Python **3.11+**; môi trường kiểm thử ngày 30/11/2026 là
+**CPython 3.13.16 / Windows x64**. Dùng đúng phiên bản thư viện khi nạp model
+đã lưu. File pin dưới đây ghi môi trường kiểm thử hiện tại, không khẳng định
+mọi run lịch sử đều được huấn luyện với cùng toàn bộ phiên bản đó.
+
+```powershell
+cd C:\1_HDD\IntroDS_M3\arXir_project_ML
+py -3.13 -m venv .venv
+# Chỉ ML/evaluation từ pair datasets có sẵn:
+.\.venv\Scripts\python.exe -m pip install -r requirements-m3-global5.txt
+# Để khớp môi trường kiểm thử hiện tại trên Python 3.13:
+# .\.venv\Scripts\python.exe -m pip install -r requirements-m3-global5-v2-tested.txt
 ```
 
-Optional: Semantic Scholar API key in `S2_API_KEY` (steadier than the shared unauthenticated pool).
+Nếu làm cả M1/M2 và phần chuẩn bị dữ liệu M3:
 
-Do **not** commit `data/`, `assigned_ids.txt`, or API keys.
-
-## Assigned IDs
-
-Lab Instructors provide the ID range. Put one canonical arXiv ID per line in
-`assigned_ids.txt` (UTF-8). Blank lines and `#` comments are ignored. See
-`assigned_ids.example.txt`.
-
-## How to run (after implementations exist)
-
-```bash
-# M1 — crawl assigned papers (export.arxiv.org only, ≥ 3 s between calls)
-python -m src.m1_crawling.run_m1 --ids assigned_ids.txt
-
-# M2 — parse, standardize and deduplicate every version produced by M1
-python -m src.m2_parsing.run_m2
-
-# M3 — matching + local Hugging Face export
-python -m src.m3_matching.run_m3
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r src/requirements.txt -r requirements-m3-global5.txt
 ```
 
-Working data (suggested):
+ML cần NumPy, pandas, PyArrow, scikit-learn, joblib và LightGBM 4.7.0;
+pytest phục vụ kiểm thử. Runner tự ưu tiên `.venv\Scripts\python.exe`, không
+bắt buộc activate. Nếu máy chặn `.ps1`, có thể dùng `powershell.exe -NoProfile
+-ExecutionPolicy Bypass -File ...` cho riêng tiến trình chạy, không đổi policy
+của hệ thống. Không commit API keys, dữ liệu, model `.joblib` hoặc `outputs/`.
+
+## Cấu trúc và input
 
 ```text
-data/working/{2310-12345}/     # M1 sources + metadata + S2 refs
-data/working/{2310-12345}/parsed/   # M2 elements / hierarchy / bibtex
-data/labels/manual/{arxiv_id}.json       # M3 manual ground truth
-data/labels/automatic/{arxiv_id}.json    # M3 auto labels
-data/tables/                   # jsonl + metrics_*.json
-data/hf_dataset/               # 6 Parquet configs + dataset card
+src/{common,m1_crawling,m2_parsing,m3_matching}/  # phần của các thành viên
+scripts/m3_global5_v2/                         # Prepare, Train/Valid, Handoff V2
+scripts/m3_global5/                            # shared Test/Export + lịch sử V1
+configs/m3_global5_v2/                         # CSV split + manifest SHA256 bất biến
+docs/m3_global5_v2/                            # hướng dẫn ML hiện tại
+docs/history/                                 # chỉ mục thí nghiệm cũ
+docs/huggingface/                              # card template, chưa phải dataset đã publish
+results/m3_global5_v2/                         # JSON kết quả đã khóa, bản sao nguyên byte
+data/m3/global5_input_v2/range_1/dataset_pairs.parquet
+data/m3/global5_input_v2/range_2/dataset_pairs.parquet
+data/m3/global5_input_v2/range_3/dataset_pairs.parquet
+data/m3/global5_input_v2/range_4/dataset_pairs.parquet
+data/m3/global5_input_v2/range_5/dataset_pairs.parquet
+outputs/                                      # local-only, không có trong Git
 ```
 
-## Hướng dẫn chi tiết theo milestone (đọc file này)
+M1/M2 tạo `papers`, `references`, `elements`, `hierarchy`, `bibtex`;
+thành viên M3 dữ liệu tạo nhãn và pair features. Input ML là **năm file đầy đủ
+`dataset_pairs.parquet`**, không dùng năm `train_pairs.parquet` của các split cũ.
+Link nguồn, kích thước và SHA256 nằm trong
+[manifest V2](configs/m3_global5_v2/global5_split_manifest_v2.json).
+Các đường dẫn Windows trong manifest là lịch sử của máy chạy; trên máy khác
+đặt file cùng nội dung vào cấu trúc trên. Không sửa hash để chấp nhận file khác.
 
-Thành viên **không cần đọc hết repo**: mở đúng README của việc mình nhận, làm theo checklist.
+## Chạy thực tế theo thứ tự
 
-| Việc | File hướng dẫn |
+1. Thành viên M1 chạy workflow arXiv/S2 trong README M1, bàn giao source và bảng
+   metadata. `run_arxiv_only --help` là CLI crawler thực có; không đồng nhất
+   crawler arXiv với việc đã chạy cả Semantic Scholar.
+2. Thành viên M2 đặt checkpoint/tables đúng cấu trúc và dùng CLI thật:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m src.m2_parsing.run_m2 --init-layout
+   .\.venv\Scripts\python.exe -m src.m2_parsing.run_m2 --ranges all --workers 2 --resume --require-references
+   ```
+
+3. Thành viên M3 dữ liệu chuẩn bị nhãn/14 features theo tài liệu của họ;
+   ML tiếp nhận năm pair datasets đã khóa, giữ nguyên GT và pool.
+4. Kiểm tra nguồn, rồi chạy từng phase ML với **một RunId mới**:
+
+   ```powershell
+   .\M3_GLOBAL5_V2_RUN.ps1 -Phase check
+   .\M3_GLOBAL5_V2_RUN.ps1 -Phase all -RunId v2_repro_01 -DryRun
+   # Những lệnh sau thực sự tạo dữ liệu/train/evaluate; chỉ chạy khi cần tái lập:
+   .\M3_GLOBAL5_V2_RUN.ps1 -Phase prepare -RunId v2_repro_01
+   .\M3_GLOBAL5_V2_RUN.ps1 -Phase train   -RunId v2_repro_01
+   .\M3_GLOBAL5_V2_RUN.ps1 -Phase test    -RunId v2_repro_01
+   .\M3_GLOBAL5_V2_RUN.ps1 -Phase export  -RunId v2_repro_01
+   .\M3_GLOBAL5_V2_RUN.ps1 -Phase audit   -RunId v2_repro_01
+   ```
+
+`train` gồm cả Validation và B1/B2 comparison; `test` kiểm model lock trước
+khi đánh giá. `all` tương đương năm phase cuối, **không chạy freeze**, và từ chối
+nếu bất kỳ output tương ứng đã tồn tại. Mặc định không truyền phase chỉ chạy
+`check`, không train. Config V2 đã có trong Git, không cần chạy lại generator
+`freeze`. Xem README ML để gọi trực tiếp từng Python module.
+
+**Không dùng `src.m3_matching.run_m3` làm entrypoint ML:** module đó và exporter
+Hugging Face tổng thể vẫn có stub. Hướng dẫn cũ trong tài liệu thành viên không
+thay cho runner Global5 V2 này.
+
+## Kết quả đã khóa và giới hạn
+
+Đọc từ [JSON V2](results/m3_global5_v2/), không train/tính lại Test khi viết README:
+
+| Hạng mục | Kết quả |
 | --- | --- |
-| Utils dùng chung (làm trước) | [`src/common/README.md`](src/common/README.md) |
-| Milestone 1 — crawl | [`src/m1_crawling/README.md`](src/m1_crawling/README.md) |
-| Milestone 2 — chạy range / kiến trúc / parse / dedup | [`src/m2_parsing/README.md`](src/m2_parsing/README.md) |
-| Milestone 3 — matching + HF | [`src/m3_matching/README.md`](src/m3_matching/README.md) |
+| Training | 23.392.306 pairs, 795.423 queries |
+| Predictions | 795.725 queries trên Train/Valid/Test |
+| Validation, 248 queries | B1 0.582661; B2 0.585685; LR13 **0.588710**; LightGBM13 0.586694 |
+| Test, LR13 chính | **MRR@5 0.833333**, 54 queries |
+| Handoff audit | PASS; schema 9 cột, hash và query counts đã được kiểm |
 
-Mỗi file ghi: mục tiêu, thứ tự code, **từng hàm phải viết gì**, output trên đĩa, và checklist “xong khi nào”. Trong code, chỗ `TODO(M1/M2/M3)` trùng với README đó.
+LR13 được chọn trước Test. GT null có RR=0 theo metric đang dùng; đây không
+phải accuracy hoặc mô hình abstention. Nhãn tự động có thể dựa vào DOI/title/
+author/year; bỏ feature `doi_match` không tự loại hết bias của nhãn.
 
-## Who implements what
+**Giới hạn bắt buộc công khai:** 120 Train publications chưa xác minh provenance
+nguồn nhãn với map trước; Test publications đã từng xuất hiện trong V1 lịch sử,
+nên V2 không phải blind Test hoàn toàn mới. Statement nhân số publication
+manual/auto holdout theo số thành viên `k`; split Global5 này giữ 1 manual +
+1 auto mỗi holdout, tương ứng `k=1`. Nhóm phải xác nhận phạm vi chấm `k` trước
+nộp, không tự đổi split đã khóa trong đợt chuẩn hóa này.
 
-| Path | Fill in |
-| --- | --- |
-| `src/common/` | IDs, HTTP retry, JSONL/Parquet I/O, RAM/time metrics |
-| `src/m1_crawling/discover.py` | arXiv API `id_list` → metadata + version count |
-| `src/m1_crawling/download.py` | `https://export.arxiv.org/src/{id}vN`, extract `.tex`/`.bib` only |
-| `src/m1_crawling/semantic_scholar.py` | Graph API references; keep old `hep-th/9901001` IDs |
-| `src/m1_crawling/s2_batch.py` | Notebook batch runner: resume cache, payload validation, per-publication metrics |
-| `src/m1_crawling/pipeline.py` | End-to-end crawl + empty records for PDF-only versions |
-| `src/m2_parsing/gather.py` | `\documentclass` root, `\input`/`\include` path |
-| `src/m2_parsing/hierarchy.py` | Tree; sentence / block math / figure leaves; skip References |
-| `src/m2_parsing/cleanup.py` | Drop non-semantic cmds; unify `$...$` and `equation` |
-| `src/m2_parsing/bibitem.py` | `\bibitem` → BibTeX |
-| `src/m2_parsing/dedup.py` | Union BibTeX fields + shared `element_id` across versions |
-| `src/m3_matching/labelling.py` | ≥5 manual papers (≥20 entries each, ≥100 total); auto ≥10% of the rest |
-| `src/m3_matching/features.py` | Pair features (hierarchy allowed); document each in the poster |
-| `src/m3_matching/split.py` | test/valid = 1 manual + 1 auto each; train = remainder |
-| `src/m3_matching/model.py` | `m×n` candidate matrix, top-5 list |
-| `src/m3_matching/evaluate.py` | MRR@5 on test |
-| `src/m3_matching/export_hf.py` | Sharded Parquet + YAML dataset card, **no** custom load script |
+## Kiểm thử và bàn giao
 
-Column schemas live in `src/common/schemas.py` (must stay flat: one-level string lists only).
-
-## Constraints copied from the lab book
-
-- Crawl **assigned IDs only**, every version `v1..vN`. Do not harvest all of arXiv.
-- Use `export.arxiv.org`, never `arxiv.org` (403 / robot block).
-- Extract `.tex` and `.bib`; do not edit figure commands inside TeX.
-- PDF-only / non-TeX versions: **empty record**, do not drop the paper.
-- `references` table: rows **with an arXiv ID only**. Local JSON keeps all S2 refs.
-- Reports (M1/M2) are a **separate** Jupyter Book repo; figures generated at compile time.
-- Benchmark: Google Colab CPU-only; measure wall time and RAM (`psutil` / `time -v`).
-
-## Label file format (M3)
-
-`data/labels/manual/{arxiv_id}.json` (và `data/labels/automatic/{arxiv_id}.json`):
-
-```json
-[
-  {"citation_key": "vaswani2017", "groundtruth_arxiv_id": "1706.03762", "source": "manual"},
-  {"citation_key": "unknownBook", "groundtruth_arxiv_id": null, "source": "auto"}
-]
+```powershell
+.\.venv\Scripts\python.exe -B -m pytest tests/test_m3_global5_contract.py tests/test_m3_global5_v2_contract.py -q -p no:cacheprovider
+.\.venv\Scripts\python.exe -m scripts.m3_global5_v2.M3_GLOBAL5_PREPARE_V2 --help
 ```
 
-`source` is `manual` or `auto`. One true reference per entry, or `null` when none of the crawled refs match.
+Tests dùng dữ liệu giả lập cho hashing, split, labels, stable ranking, Top-5 và
+schema; không fit model đầy đủ hoặc tính lại Test thật. `check` kiểm cả năm
+SHA256 **trước khi Prepare tạo output**. Byte CSV split được bảo toàn qua Git
+bằng `.gitattributes`, kể cả trên Linux.
+
+Đầu ra bàn giao chính là `outputs/global5_predictions_<RunId>/predictions.parquet`
+cùng manifests/model lock và kết quả audit; xem [schema và tái lập](docs/m3_global5_v2/README.md).
+[MERGE_READINESS.md](MERGE_READINESS.md) ghi KEEP/ARCHIVE/DELETE, tests và việc
+phối hợp Hugging Face. Nhánh này **chưa merge vào main**, chưa tuyên bố dataset
+đã publish. Thí nghiệm Range1 và Global5 V1 nằm trong
+[chỉ mục lịch sử](docs/history/README.md), không dùng thay kết quả V2.

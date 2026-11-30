@@ -1,0 +1,25 @@
+{
+  "status": "PASS",
+  "scope": "Global5 V2",
+  "source_sha256": {
+    "R1": "54305473a855a9182362d2369d3ef9d0c63c5e3b611b5ed36179366e58d3716e",
+    "R2": "683892a2e2277d76882c0fd684c3259b0a145ed8be7a02f4845ff21de1a4eb05",
+    "R3": "4b127420f761d718dbfe66c8d14847ef707752e690a2a6e7a915af3c8d2c15ae",
+    "R4": "3bdd3cf94088db18cfa234c4fe6a36215840d02581234799f5fe30582943d0f8",
+    "R5": "f2e6c1f4e559b2c5b63cc77d5a82077b0765579f7510320cd2775f46c9e149ac"
+  },
+  "primary": "LR13",
+  "split_csv_sha256": "95daea87143e14fd3d7011abf82fa9d144e4ad31c6d596741f4a4fd68905ef51",
+  "predictions_sha256": "3d4cec3ea72751a91d69e011e011ece4f5afa9cba74373946b018d7152910cbb",
+  "predictions_rows": 795725,
+  "partition_counts": {
+    "train": 795423,
+    "valid": 248,
+    "test": 54
+  },
+  "publications": 18642,
+  "known_gt_outside_pool_count": 1,
+  "no_training": true,
+  "no_test_mrr_recomputed": true,
+  "caveat": "Same four heldout publications as V1: historical Test data were previously evaluated; not a fresh blind test."
+}

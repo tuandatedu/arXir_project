@@ -1,0 +1,140 @@
+path,classification,reason
+.gitattributes,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+.gitignore,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+M1_Colab_Concurrent_Limited.ipynb,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+M1_colab/M1.ipynb,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+M3_GLOBAL5_PREDICTIONS_AUDIT_READONLY.py,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+M3_GLOBAL5_PREDICTIONS_AUDIT_READONLY_V2.py,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+M3_GLOBAL5_V2_FREEZE_INPUTS_AND_PATCH.py,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+M3_GLOBAL5_V2_HANDOFF_AUDIT.py,KEEP,"Wrapper CLI tương thích, chuyển tới implementation canonical trong scripts/m3_global5_v2."
+M3_GLOBAL5_V2_HUONG_DAN_HOAN_THANH.md,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+M3_GLOBAL5_V2_LATEST_DRIVE_SOURCE_INVENTORY.csv,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+M3_GLOBAL5_V2_RUN.ps1,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+M3_R1_HARD_VALID_EVAL_RESUME.py,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+M3_R1_HARD_VALID_PREPARE.py,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+M3_R1_HARD_VALID_TRAIN_COMPARE.py,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+M3_R1_LR13_FEATURE_ABLATION.py,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+M3_R1_TRAIN_DIFFICULTY_AUDIT.py,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+M3_RANGE1_V2_MODEL.py,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+MERGE_READINESS.md,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+README.md,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+README_CONCURRENT_VI.md,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+assigned_ids.example.txt,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+configs/m3_global5/global5_publication_split.csv,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+configs/m3_global5/global5_split_manifest.json,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+configs/m3_global5_v2/global5_publication_split_v2.csv,KEEP,Split/hash và JSON bằng chứng V2 đã khóa; không thay số liệu. JSON mới là bản sao nguyên byte.
+configs/m3_global5_v2/global5_split_manifest_v2.json,KEEP,Split/hash và JSON bằng chứng V2 đã khóa; không thay số liệu. JSON mới là bản sao nguyên byte.
+docs/history/M3_GLOBAL5_V2_HUONG_DAN_HOAN_THANH_2026-11-29.md,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+docs/history/README.md,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+docs/huggingface/README.md,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+docs/huggingface/README_TEMPLATE.md,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+docs/m3_global5/README.md,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+docs/m3_global5_v2/FILE_CLASSIFICATION.csv,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+docs/m3_global5_v2/README.md,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+requirements-m3-global5-v2-tested.txt,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+requirements-m3-global5.txt,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+results/m3_global5/global5_predictions_manifest.json,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+results/m3_global5/global5_prepared_manifest.json,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+results/m3_global5/global5_pretest_model_lock.json,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+results/m3_global5/global5_test_metrics.json,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+results/m3_global5/global5_test_query_metrics.csv,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+results/m3_global5/known_gt_outside_pool.csv,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+results/m3_global5/validation_query_metrics.csv,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+results/m3_global5_v2/HANDOFF_GLOBAL5_V2.json,KEEP,Split/hash và JSON bằng chứng V2 đã khóa; không thay số liệu. JSON mới là bản sao nguyên byte.
+results/m3_global5_v2/global5_predictions_manifest.json,KEEP,Split/hash và JSON bằng chứng V2 đã khóa; không thay số liệu. JSON mới là bản sao nguyên byte.
+results/m3_global5_v2/global5_prepared_manifest.json,KEEP,Split/hash và JSON bằng chứng V2 đã khóa; không thay số liệu. JSON mới là bản sao nguyên byte.
+results/m3_global5_v2/global5_pretest_model_lock.json,KEEP,Split/hash và JSON bằng chứng V2 đã khóa; không thay số liệu. JSON mới là bản sao nguyên byte.
+results/m3_global5_v2/global5_test_metrics.json,KEEP,Split/hash và JSON bằng chứng V2 đã khóa; không thay số liệu. JSON mới là bản sao nguyên byte.
+scripts/m3_global5/M3_GLOBAL5_PREPARE_READONLY.py,ARCHIVE,"Bằng chứng/snapshot lịch sử; giữ đường dẫn và nội dung để truy vết, không dùng thay pipeline V2. Không xóa vì còn tham chiếu CLI/template/manifests."
+scripts/m3_global5/M3_GLOBAL5_TEST_AND_EXPORT.py,KEEP,Module dùng chung: V2 Test/Export còn import FEATURES/evaluate_models từ namespace V1.
+scripts/m3_global5/M3_GLOBAL5_TRAIN_VALIDATE.py,KEEP,Module dùng chung: V2 Test/Export còn import FEATURES/evaluate_models từ namespace V1.
+scripts/m3_global5/__init__.py,KEEP,Module dùng chung: V2 Test/Export còn import FEATURES/evaluate_models từ namespace V1.
+scripts/m3_global5_v2/M3_GLOBAL5_HANDOFF_AUDIT_V2.py,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+scripts/m3_global5_v2/M3_GLOBAL5_PREPARE_V2.py,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+scripts/m3_global5_v2/M3_GLOBAL5_TRAIN_VALIDATE_V2.py,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+scripts/m3_global5_v2/__init__.py,KEEP,"Pipeline V2 hiện hành, dependencies, tài liệu điều hướng, checklist hoặc cấu hình Git cần cho tái lập."
+src/__init__.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/common/README.md,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/common/__init__.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/common/config.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/common/ids.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/common/io.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/common/metrics.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/common/rate_limit.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/common/schemas.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/README.md,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/README_ARXIV_CRAWLER.md,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/README_COLAB_FLOW.md,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/README_S2_REFERENCES_VI.md,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/__init__.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/analyze.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/arxiv_http.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/assigned_ranges.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/colab_run_arxiv.ipynb,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/colab_s2_references.ipynb,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/colab_shared_crawler.ipynb,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/corpus.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/discover.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/download.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/export_reports.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/pipeline.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/requirements-crawler.txt,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/run_arxiv_only.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/run_m1.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/runtime_tracking.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/s2_batch.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/semantic_scholar.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/summarize_backups.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m1_crawling/tables.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/README.md,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/__init__.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/analyze.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/archive_input.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/batch_pipeline.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/bibitem.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/cleanup.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/dedup.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/gather.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/hierarchy.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/pipeline.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/range_inputs.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/repair_checkpoints.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/report_m2.ipynb,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/run_m2.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m2_parsing/tables.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/M3_matching.ipynb,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/MATCHING_M3.md,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/README.md,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/README.pdf,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/__init__.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/analyze.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/cleaning.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/dataset.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/doi_resolver.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/evaluate.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/export_hf.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/features.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/labelling.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/manual_tool.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/model.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/pipeline.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/prepare_dataset.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/references_io.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/run_m3.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/split.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/m3_matching/tables.py,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/main.ipynb,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+src/requirements.txt,KEEP,Phần của thành viên M1/M2/M3 dữ liệu và common; không chỉnh sửa trong đợt chuẩn hóa ML.
+tests/test_arxiv_crawler.py,KEEP,Regression/contract tests kiểm tra hành vi; không train full hoặc đánh giá lại Test thật.
+tests/test_concurrent_crawler.py,KEEP,Regression/contract tests kiểm tra hành vi; không train full hoặc đánh giá lại Test thật.
+tests/test_m1_batch.py,KEEP,Regression/contract tests kiểm tra hành vi; không train full hoặc đánh giá lại Test thật.
+tests/test_m1_pipeline.py,KEEP,Regression/contract tests kiểm tra hành vi; không train full hoặc đánh giá lại Test thật.
+tests/test_m2_hierarchy.py,KEEP,Regression/contract tests kiểm tra hành vi; không train full hoặc đánh giá lại Test thật.
+tests/test_m2_ranges.py,KEEP,Regression/contract tests kiểm tra hành vi; không train full hoặc đánh giá lại Test thật.
+tests/test_m2_repair_checkpoints.py,KEEP,Regression/contract tests kiểm tra hành vi; không train full hoặc đánh giá lại Test thật.
+tests/test_m2_standardization.py,KEEP,Regression/contract tests kiểm tra hành vi; không train full hoặc đánh giá lại Test thật.
+tests/test_m3_doi.py,KEEP,Regression/contract tests kiểm tra hành vi; không train full hoặc đánh giá lại Test thật.
+tests/test_m3_global5_contract.py,KEEP,Regression/contract tests kiểm tra hành vi; không train full hoặc đánh giá lại Test thật.
+tests/test_m3_global5_v2_contract.py,KEEP,Regression/contract tests kiểm tra hành vi; không train full hoặc đánh giá lại Test thật.
+tests/test_m3_matching.py,KEEP,Regression/contract tests kiểm tra hành vi; không train full hoặc đánh giá lại Test thật.
+tests/test_runtime_tracking.py,KEEP,Regression/contract tests kiểm tra hành vi; không train full hoặc đánh giá lại Test thật.
