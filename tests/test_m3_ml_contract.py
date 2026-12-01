@@ -1,4 +1,4 @@
-"""Global5 V2 contracts on tiny synthetic data; no model fit or real Test scoring."""
+"""M3 ML contracts on tiny synthetic data; no model fit or real Test scoring."""
 from __future__ import annotations
 
 import csv
@@ -15,9 +15,10 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from scripts.m3_global5_v2 import M3_GLOBAL5_PREPARE_V2 as prepare
-from scripts.m3_global5_v2 import M3_GLOBAL5_TRAIN_VALIDATE_V2 as trainer
-from scripts.m3_global5 import M3_GLOBAL5_TEST_AND_EXPORT as exporter
+from src.m3_matching.ml import prepare
+from src.m3_matching.ml import train_validate as trainer
+from src.m3_matching.ml import evaluate_export as exporter
+from src.m3_matching.ml import audit as auditor
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL = 'M3_GLOBAL5_PUBLICATION_SPLIT_PRETRAIN_v2_2026-11-29'
@@ -49,7 +50,7 @@ def tiny_snapshot(tmp_path, monkeypatch):
                            groundtruth_arxiv_id='1706.03762', label=int(ref == '1706.03762'),
                            partition='train', doi_match=1.0, title_levenshtein=0.8)
                 rows.append(row)
-        path = tmp_path / ran / 'dataset_pairs.parquet'
+        path = tmp_path / ('range_' + ran[1:]) / 'dataset_pairs.parquet'
         path.parent.mkdir()
         pq.write_table(pa.Table.from_pylist(rows), path)
         paths[ran] = path.resolve()
@@ -139,7 +140,7 @@ def test_prepare_roundtrip_preserves_pairs_and_labels_across_batches(tiny_snapsh
 
 
 def test_feature_order_and_primary_are_unchanged():
-    lock = json.loads((ROOT / 'results/m3_global5_v2/global5_pretest_model_lock.json').read_text())
+    lock = json.loads((ROOT / 'submission/m3_ml/model_lock.json').read_text())
     assert len(trainer.FEATURES) == 13
     assert 'doi_match' not in trainer.FEATURES
     assert list(prepare.FEATURES) == trainer.FEATURES == exporter.FEATURES == lock['features']
@@ -205,16 +206,69 @@ def test_model_lock_rejects_changed_model_before_deserialization(tiny_snapshot, 
     assert not output.exists()
 
 
-def test_v2_frozen_evidence_consistency_without_scoring_test():
-    base = ROOT / 'results/m3_global5_v2'
-    prepared = json.loads((base / 'global5_prepared_manifest.json').read_text())
-    lock = json.loads((base / 'global5_pretest_model_lock.json').read_text())
-    test = json.loads((base / 'global5_test_metrics.json').read_text())
-    pred = json.loads((base / 'global5_predictions_manifest.json').read_text())
-    audit = json.loads((base / 'HANDOFF_GLOBAL5_V2.json').read_text())
-    split = ROOT / 'configs/m3_global5_v2'
-    manifest = json.loads((split / 'global5_split_manifest_v2.json').read_text())
-    assert digest(split / 'global5_publication_split_v2.csv') == manifest['split_csv_sha256']
+@pytest.mark.parametrize('corrupt_source', [False, True])
+def test_audit_portable_source_root_and_read_only_failure(tiny_snapshot, monkeypatch, corrupt_source):
+    paths, manifest, manifest_path, prepared = tiny_snapshot
+    prepare.main()
+    dp = json.loads((prepared / 'global5_prepared_manifest.json').read_text())
+    manifest['all_source_queries'] = 6
+    for ran in paths:
+        manifest['sources'][ran]['path'] = '/historical/machine/unavailable.parquet'
+    manifest_path.write_text(json.dumps(manifest))
+    root = prepared.parent
+    models = root / 'models'
+    models.mkdir()
+    saved = {}
+    for name in ['LR13', 'LGBM13']:
+        file = models / (name + '.joblib')
+        file.write_bytes(b'fixture: never deserialize or train')
+        saved[name] = {'path': file.name, 'sha256': digest(file)}
+    lock = dict(status='PASS', primary='LR13', test_was_not_opened=True,
+                train_sha256=dp['partition']['train']['sha256'],
+                valid_sha256=dp['partition']['valid']['sha256'],
+                global5_split_csv_sha256=manifest['split_csv_sha256'], models=saved)
+    (models / 'global5_pretest_model_lock.json').write_text(json.dumps(lock))
+    test_dir = root / 'test_report'
+    test_dir.mkdir()
+    (test_dir / 'global5_test_metrics.json').write_text(json.dumps(dict(
+        status='PASS', primary='LR13', test_decision_tuning=False,
+        test_sha256=dp['partition']['test']['sha256'])))
+    split = Path(sys.argv[sys.argv.index('--split') + 1])
+    args = SimpleNamespace(prepared_dir=prepared, out_dir=root / 'predictions',
+                           split=split, batch_size=1)
+    exporter.export_predictions(args, dp, lock, manifest, {'LR13': SyntheticBinaryModel()})
+    if corrupt_source:
+        data = bytearray(paths['R5'].read_bytes())
+        data[0] ^= 1
+        paths['R5'].write_bytes(data)
+    report = root / 'audit'
+    monkeypatch.setattr(sys, 'argv', ['audit', '--repo', str(root),
+        '--prepared-dir', str(prepared), '--model-dir', str(models),
+        '--test-dir', str(test_dir), '--pred-dir', str(args.out_dir),
+        '--report-dir', str(report), '--split', str(split),
+        '--manifest', str(manifest_path), '--source-dir', str(root)])
+    if corrupt_source:
+        with pytest.raises(RuntimeError, match='R5 raw'):
+            auditor.main()
+        assert not report.exists()
+    else:
+        auditor.main()
+        result = json.loads((report / 'HANDOFF_GLOBAL5_V2.json').read_text())
+        assert result['status'] == 'PASS' and result['predictions_rows'] == 6
+        assert result['no_training'] and result['no_test_mrr_recomputed']
+    assert all(digest(models / item['path']) == item['sha256'] for item in saved.values())
+
+
+def test_frozen_evidence_consistency_without_scoring_test():
+    base = ROOT / 'submission/m3_ml'
+    prepared = json.loads((base / 'prepared_manifest.json').read_text())
+    lock = json.loads((base / 'model_lock.json').read_text())
+    test = json.loads((base / 'test_metrics.json').read_text())
+    pred = json.loads((base / 'predictions_manifest.json').read_text())
+    audit = json.loads((base / 'handoff_audit.json').read_text())
+    split = ROOT / 'configs/m3_ml'
+    manifest = json.loads((split / 'split_manifest.json').read_text())
+    assert digest(split / 'publication_split.csv') == manifest['split_csv_sha256']
     assert all(x['status'] == 'PASS' for x in [prepared, lock, test, pred, audit])
     assert lock['train_pairs'] == prepared['partition']['train']['pairs'] == 23_392_306
     assert pred['predictions_rows'] == audit['predictions_rows'] == manifest['all_source_queries'] == 795_725
@@ -227,11 +281,11 @@ def test_v2_frozen_evidence_consistency_without_scoring_test():
 
 
 @pytest.mark.parametrize('entry', [
-    ['-m', 'scripts.m3_global5_v2.M3_GLOBAL5_HANDOFF_AUDIT_V2'],
-    ['-m', 'scripts.m3_global5_v2.M3_GLOBAL5_PREPARE_V2'],
-    ['-m', 'scripts.m3_global5_v2.M3_GLOBAL5_TRAIN_VALIDATE_V2'],
-    ['-m', 'scripts.m3_global5.M3_GLOBAL5_TEST_AND_EXPORT'],
-    ['scripts/m3_global5/M3_GLOBAL5_TEST_AND_EXPORT.py'],
+    ['-m', 'src.m3_matching.ml.audit'],
+    ['-m', 'src.m3_matching.ml.prepare'],
+    ['-m', 'src.m3_matching.ml.train_validate'],
+    ['-m', 'src.m3_matching.ml.evaluate_export'],
+    ['src/m3_matching/ml/evaluate_export.py'],
 ])
 def test_real_cli_import_and_help(entry):
     result = subprocess.run([sys.executable, '-B'] + entry + ['--help'],
@@ -253,17 +307,17 @@ def run_ps(script, *args):
 @pytest.mark.skipif(POWERSHELL is None, reason='Windows PowerShell not available')
 def test_all_dry_run_is_exact_pipeline_without_freeze(tmp_path):
     script = tmp_path / 'run.ps1'
-    shutil.copyfile(ROOT / 'M3_GLOBAL5_V2_RUN.ps1', script)
+    shutil.copyfile(ROOT / 'run_m3_ml.ps1', script)
     result = run_ps(script, '-Phase', 'all', '-RunId', 'contract', '-DryRun')
     assert result.returncode == 0, result.stderr
     commands = [json.loads(line.split('] ', 1)[1]) for line in result.stdout.splitlines()
                 if line.startswith('[DRY-RUN] ')]
     assert len(commands) == 5
-    assert commands[0][2] == 'scripts.m3_global5_v2.M3_GLOBAL5_PREPARE_V2'
-    assert commands[1][2] == 'scripts.m3_global5_v2.M3_GLOBAL5_TRAIN_VALIDATE_V2'
+    assert commands[0][2] == 'src.m3_matching.ml.prepare'
+    assert commands[1][2] == 'src.m3_matching.ml.train_validate'
     assert commands[2][commands[2].index('--phase') + 1] == 'test'
     assert commands[3][commands[3].index('--phase') + 1] == 'export'
-    assert commands[4][2] == 'scripts.m3_global5_v2.M3_GLOBAL5_HANDOFF_AUDIT_V2'
+    assert commands[4][2] == 'src.m3_matching.ml.audit'
     assert not any('FREEZE_INPUTS' in token for command in commands for token in command)
     assert not (tmp_path / 'outputs').exists()
 
@@ -271,7 +325,7 @@ def test_all_dry_run_is_exact_pipeline_without_freeze(tmp_path):
 @pytest.mark.skipif(POWERSHELL is None, reason='Windows PowerShell not available')
 def test_removed_freeze_phase_is_rejected_without_running_python(tmp_path):
     script = tmp_path / 'run.ps1'
-    shutil.copyfile(ROOT / 'M3_GLOBAL5_V2_RUN.ps1', script)
+    shutil.copyfile(ROOT / 'run_m3_ml.ps1', script)
     result = run_ps(script, '-Phase', 'freeze', '-DryRun')
     assert result.returncode != 0
     assert 'freeze' in result.stderr
@@ -280,15 +334,15 @@ def test_removed_freeze_phase_is_rejected_without_running_python(tmp_path):
 
 
 @pytest.mark.skipif(POWERSHELL is None, reason='Windows PowerShell not available')
-@pytest.mark.parametrize('existing', ['prepared', 'models', 'test', 'predictions', 'handoff_audit'])
+@pytest.mark.parametrize('existing', ['prepared', 'models', 'test', 'predictions', 'audit'])
 def test_all_refuses_any_existing_output_before_running_python(tmp_path, existing):
     script = tmp_path / 'run.ps1'
-    shutil.copyfile(ROOT / 'M3_GLOBAL5_V2_RUN.ps1', script)
-    config = tmp_path / 'configs/m3_global5_v2'
+    shutil.copyfile(ROOT / 'run_m3_ml.ps1', script)
+    config = tmp_path / 'configs/m3_ml'
     config.mkdir(parents=True)
-    (config / 'global5_publication_split_v2.csv').write_text('frozen')
-    (config / 'global5_split_manifest_v2.json').write_text('{}')
-    target = tmp_path / f'outputs/global5_{existing}_contract'
+    (config / 'publication_split.csv').write_text('frozen')
+    (config / 'split_manifest.json').write_text('{}')
+    target = tmp_path / f'outputs/m3_ml/contract/{existing}'
     target.mkdir(parents=True)
     sentinel = target / 'keep.txt'
     sentinel.write_text('unchanged')

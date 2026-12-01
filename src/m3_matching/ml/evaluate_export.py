@@ -2,9 +2,9 @@
 """Evaluate globally held-out Test (only after model lock), or export 9-column Parquet.
 
 Separate commands:
-  python M3_GLOBAL5_TEST_AND_EXPORT.py --phase test --prepared-dir ... \
+  python -m src.m3_matching.ml.evaluate_export --phase test --prepared-dir ... \
       --model-dir ... --split ... --manifest ... --out-dir ...
-  python M3_GLOBAL5_TEST_AND_EXPORT.py --phase export --prepared-dir ... \
+  python -m src.m3_matching.ml.evaluate_export --phase export --prepared-dir ... \
       --model-dir ... --split ... --manifest ... --out-dir ...
 
 Neither command retrains or edits inputs; model choice LR13 is frozen before Test.
@@ -15,8 +15,8 @@ import argparse,collections,csv,hashlib,heapq,json,math
 from pathlib import Path
 if not __package__:  # also supports direct script invocation from any working directory
     import sys
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.m3_global5_v2.M3_GLOBAL5_TRAIN_VALIDATE_V2 import FEATURES, META, evaluate_models, sha, require
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from src.m3_matching.ml.train_validate import FEATURES, META, evaluate_models, sha, require
 
 SCHEMA_COLS=['arxiv_id','partition','citation_key','groundtruth_arxiv_id','cand_1','cand_2','cand_3','cand_4','cand_5']
 PARTS=('train','valid','test')

@@ -54,7 +54,7 @@ configs:
 **Chủ năm bảng đầu bổ sung schema và row counts, không suy từ M3.**
 Tất cả cột phẳng; chỉ cho phép list string một cấp cho trường cần thiết.
 
-Predictions Global5 V2: 795.725 rows, 9 cột gồm `arxiv_id` string non-null,
+Predictions chính thức: 795.725 rows, 9 cột gồm `arxiv_id` string non-null,
 `partition` dictionary/string non-null, `citation_key` string non-null,
 `groundtruth_arxiv_id` string nullable, `cand_1` đến `cand_5` string nullable.
 Giữ `partition` train/valid/test trong dữ liệu; YAML loader split `train` không
@@ -64,14 +64,14 @@ thay partition thí nghiệm. Ghi hash/shard manifest của bản upload thực 
 
 Labeling/14 features do chủ dữ liệu M3 mô tả, kèm link tài liệu và provenance.
 Models dùng 13 features, loại `doi_match`; primary LR13 chốt trước Test,
-LightGBM13/B1/B2 là đối chứng. Split theo publication, giữ holdouts từ V1.
+LightGBM13/B1/B2 là đối chứng. Split theo publication, giữ holdouts từ thí nghiệm lịch sử.
 Test LR13 strict MRR@5 = 0.833333 trên 54 query theo artifact đã khóa.
 Không suy Test metric model khác hoặc đổi nhãn để đạt số trên.
 
 ## Giới hạn
 
 - 120 Train publications chưa xác minh nguồn nhãn so với map cũ.
-- Test publications đã từng được xem ở V1; không phải blind Test hoàn toàn mới.
+- Test publications đã từng được xem trong thí nghiệm lịch sử; không phải blind Test hoàn toàn mới.
 - Automatic GT có thể dựa DOI/title/author/year; GT null có RR = 0,
   không có abstention; work đúng có thể ngoài arXiv pool.
 - Cần xác nhận quota theo số thành viên `k` và schema/row counts của cả 6 bảng.

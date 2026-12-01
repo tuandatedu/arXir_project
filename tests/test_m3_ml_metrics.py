@@ -1,18 +1,20 @@
 """Small, isolated tests. Never load the real multi-million-pair data or Test labels to fit."""
 from __future__ import annotations
 
+import hashlib
 import json
+import subprocess
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from scripts.m3_global5_v2.M3_GLOBAL5_TRAIN_VALIDATE_V2 import FEATURES, evaluate_models
+from src.m3_matching.ml.train_validate import FEATURES, evaluate_models
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "configs/m3_global5_v2"
-RESULTS = ROOT / "results/m3_global5"
+CONFIG = ROOT / "configs/m3_ml"
+RESULTS = ROOT / "submission/m3_ml"
 
 
 class DummyBinaryModel:
@@ -82,14 +84,22 @@ def test_inconsistent_pair_labels_are_rejected():
         evaluate_models(pd.DataFrame(data), models())
 
 
-def test_minimal_v1_evidence_documents_previous_test_exposure():
-    lock = json.loads((RESULTS / "global5_pretest_model_lock.json").read_text(encoding="utf-8"))
-    test = json.loads((RESULTS / "global5_test_metrics.json").read_text(encoding="utf-8"))
-    split = json.loads((CONFIG / "global5_split_manifest_v2.json").read_text(encoding="utf-8"))
+def test_archived_provenance_remains_verifiable_from_immutable_git_objects():
+    proof = json.loads((RESULTS / "provenance.json").read_text(encoding="utf-8"))
+    evidence = {}
+    for record in proof["evidence"]:
+        data = subprocess.check_output(
+            ["git", "-c", "safe.directory=" + ROOT.as_posix(), "show",
+             proof["source_commit"] + ":" + record["git_path"]], cwd=ROOT)
+        assert hashlib.sha256(data).hexdigest() == record["git_blob_sha256"]
+        evidence[Path(record["git_path"]).name] = json.loads(data)
+    lock = evidence["global5_pretest_model_lock.json"]
+    test = evidence["global5_test_metrics.json"]
+    split = json.loads((CONFIG / "split_manifest.json").read_text(encoding="utf-8"))
     assert lock["status"] == test["status"] == "PASS"
     assert lock["primary"] == test["primary"] == "LR13"
     assert lock["features"] == FEATURES
     assert lock["test_was_not_opened"] is True
     assert test["test_decision_tuning"] is False
     seen = {x["publication"] for x in test["per_source_publication"].values()}
-    assert seen == set(split["global_holdouts"]["test"])
+    assert seen == set(split["global_holdouts"]["test"]) == set(proof["historical_test_publications"])

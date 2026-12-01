@@ -4,13 +4,13 @@
 Reads *all 5* full candidate-pair Parquets but does NOT train/evaluate any model.
 Writes a new, immutable global Train/Valid/Test snapshot. Never modifies inputs.
 The four holdout publication IDs and every other publication assignment are
-pinned in global5_publication_split.csv and SHA256-pinned by split manifest.
+pinned in publication_split.csv and SHA256-pinned by split manifest.
 
-Usage: python -m scripts.m3_global5_v2.M3_GLOBAL5_PREPARE_V2 \
-  --split configs/m3_global5_v2/global5_publication_split_v2.csv \
-  --manifest configs/m3_global5_v2/global5_split_manifest_v2.json --r1 RANGE1/dataset_pairs.parquet \
+Usage: python -m src.m3_matching.ml.prepare \
+  --split configs/m3_ml/publication_split.csv \
+  --manifest configs/m3_ml/split_manifest.json --r1 RANGE1/dataset_pairs.parquet \
   --r2 RANGE2/dataset_pairs.parquet --r3 ... --r4 ... --r5 ... \
-  --out-dir outputs/global5_prepared_v2_01 [--check-only]
+  --out-dir outputs/m3_ml/final/prepared [--check-only]
 """
 from __future__ import annotations
 import argparse, collections, csv, hashlib, json, math

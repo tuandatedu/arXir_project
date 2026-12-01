@@ -8,8 +8,7 @@ Phụ thuộc: M1 có bảng `references` (ref **có arXiv ID**), M2 có bảng 
 
 > **Phân công:** Người 1 phụ trách Cleaning, Labeling, Feature Engineering,
 > tạo candidate pairs và chia dữ liệu. Người 2 phụ trách Modeling, Evaluation,
-> Top-5 Ranking và Predictions; xem mục **Machine Learning & Evaluation —
-> Global5 V2 (Người 2)** bên dưới.
+> Top-5 Ranking và Predictions; xem mục **Machine Learning & Evaluation (Người 2)** bên dưới.
 
 ## Bạn đang làm gì?
 
@@ -21,11 +20,11 @@ Với **cùng một paper**, ghép mỗi entry BibTeX (M2) với crawled referen
 - Cuối cùng xuất **6 bảng Parquet** lên Hugging Face (papers, references, elements, hierarchy, bibtex, predictions).
 
 > **Ghi chú về hướng dẫn cũ:** Lệnh `src.m3_matching.run_m3` bên dưới còn là
-> khung CLI với `NotImplementedError`, không phải entrypoint tái lập Global5 V2.
+> khung CLI với `NotImplementedError`, không phải entrypoint tái lập M3 Machine Learning & Evaluation.
 > Các mục thiết kế `model.py`, `evaluate.py`, `pipeline.py` và `export_hf.py`
 > được giữ để mô tả khung M3; implementation ML hiện hành và trạng thái xuất
 > bản được trình bày riêng trong mục Người 2. Runner thực tế là
-> [M3_GLOBAL5_V2_RUN.ps1](../../M3_GLOBAL5_V2_RUN.ps1).
+> [run_m3_ml.ps1](../../run_m3_ml.ps1).
 
 Chạy:
 
@@ -246,9 +245,9 @@ Cột phẳng. Upload Hub theo hướng dẫn Lab Instructors (M3 mới nộp da
 ---
 
 > Phần trên giữ nguyên nội dung và hướng dẫn thiết kế M3 ban đầu.
-> Phần dưới trình bày pipeline Global5 V2 đã triển khai cho phần Người 2.
+> Phần dưới trình bày pipeline M3 Machine Learning & Evaluation đã triển khai cho phần Người 2.
 
-## Machine Learning & Evaluation — Global5 V2 (Người 2)
+## Machine Learning & Evaluation (Người 2)
 
 ### Bài toán, đầu vào và đầu ra
 
@@ -281,8 +280,8 @@ arxiv_id, partition, citation_key, groundtruth_arxiv_id,
 cand_1, cand_2, cand_3, cand_4, cand_5
 ```
 
-V2 không dùng DOI để boost thứ hạng sau mô hình. Ghi chú “Được phép
-post-process” trong phần thiết kế ban đầu ở trên không phải bước đã áp dụng ở V2.
+Bản nộp không dùng DOI để boost thứ hạng sau mô hình. Ghi chú “Được phép
+post-process” trong phần thiết kế ban đầu ở trên không phải bước đã áp dụng trong bản nộp.
 
 ### Các phương pháp
 
@@ -301,7 +300,7 @@ predictions cuối. B1/B2 là điểm heuristic, không phải xác suất do cl
 
 ### Quy mô và cách xử lý dữ liệu
 
-Snapshot Global5 V2 gồm **5 ranges**, chia theo publication: mọi query và pair
+Snapshot bản nộp gồm **5 ranges**, chia theo publication: mọi query và pair
 của một publication chỉ thuộc một partition, không chia ngẫu nhiên từng pair.
 
 | Partition | Publications | Candidate pairs | Queries |
@@ -312,17 +311,17 @@ của một publication chỉ thuộc một partition, không chia ngẫu nhiên
 | Tổng | **18.642** | **23.425.026** | **795.725** |
 
 Nguồn là năm full `dataset_pairs.parquet` trong
-`data/m3/global5_input_v2/range_{1..5}/`. Prepare đọc Parquet theo batch và
-kiểm SHA256 theo [manifest đã khóa](../../configs/m3_global5_v2/global5_split_manifest_v2.json).
+`data/m3/inputs/range_{1..5}/`. Prepare đọc Parquet theo batch và
+kiểm SHA256 theo [manifest đã khóa](../../configs/m3_ml/split_manifest.json).
 Trainer dùng `numpy.memmap`, mảng trên đĩa, cùng xử lý từng batch để giảm nhu
 cầu nạp toàn bộ Train vào RAM. Scaler học theo batch; bước fit của thư viện
 vẫn có thể cấp phát bộ nhớ nội bộ, không bảo đảm mọi bước hoàn toàn ngoài RAM.
 
 ### Kết quả thực nghiệm và MRR@5
 
-Các giá trị sau được đọc từ [model lock/Validation](../../results/m3_global5_v2/global5_pretest_model_lock.json)
-và mục `by_method` của [Test JSON V2](../../results/m3_global5_v2/global5_test_metrics.json),
-không tính lại Test và không lấy từ Range1/V1:
+Các giá trị sau được đọc từ [model lock/Validation](../../submission/m3_ml/model_lock.json)
+và mục `by_method` của [Test JSON](../../submission/m3_ml/test_metrics.json),
+không tính lại Test và không lấy từ các thí nghiệm lịch sử:
 
 | Phương pháp | Validation MRR@5 | Test MRR@5 |
 | --- | ---: | ---: |
@@ -347,35 +346,35 @@ cho cả bốn phương pháp. Đây không phải accuracy hay khả năng từ
 
 ### Chạy và tái lập
 
-Dùng [runner PowerShell](../../M3_GLOBAL5_V2_RUN.ps1) từ repository root,
+Dùng [runner PowerShell](../../run_m3_ml.ps1) từ repository root,
 với năm nguồn đúng SHA256 và môi trường cài theo
-[README kỹ thuật V2](../../docs/m3_global5_v2/README.md). Thứ tự phase:
+[README kỹ thuật ML](../../docs/m3_ml/README.md). Thứ tự phase:
 `check → prepare → train → test → export → audit`.
 
 | Phase | Chức năng / implementation |
 | --- | --- |
 | `check` | Chỉ kiểm split và năm source SHA256, không tạo output. |
-| `prepare` | [Prepare V2](../../scripts/m3_global5_v2/M3_GLOBAL5_PREPARE_V2.py): tạo snapshot theo split đã khóa. |
-| `train` | [Train/Validate V2](../../scripts/m3_global5_v2/M3_GLOBAL5_TRAIN_VALIDATE_V2.py): fit LR13/LightGBM13, so sánh Validation với B1/B2 và lưu pre-Test model lock. |
-| `test` | [Test/Export](../../scripts/m3_global5/M3_GLOBAL5_TEST_AND_EXPORT.py): kiểm model lock, dataset/model hashes trước đánh giá Test. |
+| `prepare` | [Prepare](../../src/m3_matching/ml/prepare.py): tạo snapshot theo split đã khóa. |
+| `train` | [Train/Validate](../../src/m3_matching/ml/train_validate.py): fit LR13/LightGBM13, so sánh Validation với B1/B2 và lưu pre-Test model lock. |
+| `test` | [Test/Export](../../src/m3_matching/ml/evaluate_export.py): kiểm model lock, dataset/model hashes trước đánh giá Test. |
 | `export` | Cùng module Test/Export, dùng LR13 xuất Top-5 cho toàn bộ queries trong split. |
-| `audit` | [Handoff V2](../../scripts/m3_global5_v2/M3_GLOBAL5_HANDOFF_AUDIT_V2.py): kiểm hash, schema, query uniqueness, partition và provenance; không tính lại MRR. |
+| `audit` | [Handoff](../../src/m3_matching/ml/audit.py): kiểm hash, schema, query uniqueness, partition và provenance; không tính lại MRR. |
 
 Các lệnh dưới đây dành cho lúc cần tái lập, chọn **RunId mới** và không ghi đè
 outputs đã PASS. Từ `prepare` trở đi thực sự tạo dữ liệu, train hoặc evaluate;
 đọc kết quả hiện có không cần chạy lại chuỗi này.
 
 ```powershell
-.\M3_GLOBAL5_V2_RUN.ps1 -Phase check
-.\M3_GLOBAL5_V2_RUN.ps1 -Phase prepare -RunId v2_repro_01
-.\M3_GLOBAL5_V2_RUN.ps1 -Phase train   -RunId v2_repro_01
-.\M3_GLOBAL5_V2_RUN.ps1 -Phase test    -RunId v2_repro_01
-.\M3_GLOBAL5_V2_RUN.ps1 -Phase export  -RunId v2_repro_01
-.\M3_GLOBAL5_V2_RUN.ps1 -Phase audit   -RunId v2_repro_01
+.\run_m3_ml.ps1 -Phase check
+.\run_m3_ml.ps1 -Phase prepare -RunId run_01
+.\run_m3_ml.ps1 -Phase train   -RunId run_01
+.\run_m3_ml.ps1 -Phase test    -RunId run_01
+.\run_m3_ml.ps1 -Phase export  -RunId run_01
+.\run_m3_ml.ps1 -Phase audit   -RunId run_01
 ```
 
 `all` gọi năm phase từ Prepare đến Audit; thêm `-DryRun` để chỉ xem lệnh dự
-kiến. Mặc định runner là `check`. Generator và phase `freeze` đã bỏ; split và
+kiến. Mặc định runner là `check`. Công cụ khởi tạo snapshot không phải phase vận hành; split và
 manifest có sẵn trong Git. Không dùng `src.m3_matching.run_m3` cho workflow này.
 
 ### Giới hạn thực nghiệm
@@ -384,7 +383,7 @@ manifest có sẵn trong Git. Không dùng `src.m3_matching.run_m3` cho workflow
   `doi_match` khỏi features không chứng minh đã hết thiên lệch nhãn.
 - GT-null nhận RR = 0; hệ thống vẫn xếp hạng ứng viên, chưa có cơ chế
   abstention (từ chối ghép khi không có match). Work đúng có thể ngoài pool.
-- Test publications V2 từng được đánh giá trong V1, nên không phải blind
+- Test publications từng được đánh giá trong V1, nên không phải blind
   holdout hoàn toàn mới; không dùng Test để chọn lại model/features/weights.
 - Nguồn nhãn của **120 Train publications** còn cần xác minh với data owner.
 - Nhóm cần đối chiếu quota holdout theo số thành viên `k` với statement;
@@ -393,13 +392,13 @@ manifest có sẵn trong Git. Không dùng `src.m3_matching.run_m3` cho workflow
   Hugging Face. Chưa có bằng chứng xuất bản dataset public; phần tích hợp và
   upload thuộc người phụ trách, xem [checklist HF](../../docs/huggingface/README.md).
 
-### Tài liệu và bằng chứng V2
+### Tài liệu và bằng chứng chính thức
 
 | Nguồn | Nội dung kiểm chứng |
 | --- | --- |
-| [README kỹ thuật Global5 V2](../../docs/m3_global5_v2/README.md) | Cài đặt, parameters, feature order, batches/memmap và lệnh chi tiết. |
-| [Prepared manifest](../../results/m3_global5_v2/global5_prepared_manifest.json) | Quy mô pairs/queries/publications từng partition và source hashes. |
-| [Pre-Test model lock](../../results/m3_global5_v2/global5_pretest_model_lock.json) | LR13 primary trước Test, hai model hashes, 13 features và Validation metrics. |
-| [Test metrics](../../results/m3_global5_v2/global5_test_metrics.json) | Kết quả cả bốn phương pháp, Positive/GT-null counts và nguồn manual/auto. |
-| [Predictions manifest](../../results/m3_global5_v2/global5_predictions_manifest.json) | 795.725 rows, 9 cột, LR13 model hash và predictions checksum. |
-| [Handoff audit](../../results/m3_global5_v2/HANDOFF_GLOBAL5_V2.json) | PASS về hash/schema/query/partition; không train hoặc tính lại Test MRR. |
+| [README kỹ thuật M3 Machine Learning & Evaluation](../../docs/m3_ml/README.md) | Cài đặt, parameters, feature order, batches/memmap và lệnh chi tiết. |
+| [Prepared manifest](../../submission/m3_ml/prepared_manifest.json) | Quy mô pairs/queries/publications từng partition và source hashes. |
+| [Pre-Test model lock](../../submission/m3_ml/model_lock.json) | LR13 primary trước Test, hai model hashes, 13 features và Validation metrics. |
+| [Test metrics](../../submission/m3_ml/test_metrics.json) | Kết quả cả bốn phương pháp, Positive/GT-null counts và nguồn manual/auto. |
+| [Predictions manifest](../../submission/m3_ml/predictions_manifest.json) | 795.725 rows, 9 cột, LR13 model hash và predictions checksum. |
+| [Handoff audit](../../submission/m3_ml/handoff_audit.json) | PASS về hash/schema/query/partition; không train hoặc tính lại Test MRR. |

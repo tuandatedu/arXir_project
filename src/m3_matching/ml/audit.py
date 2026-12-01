@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Read-only QA of refreshed Global5 model/test/predictions files.
+"""Read-only QA of frozen M3 model/test/predictions files.
 Never fits, scores pairs, calculates Test MRR, or modifies frozen inputs.
 Only verifies Test report provenance, SHA256, schema, uniqueness and Top-5.
 """
@@ -27,17 +27,20 @@ def read(path):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--repo',type=Path,default=Path('.'))
-    p.add_argument('--prepared-dir',type=Path,default=Path('outputs/global5_prepared_v2_01'))
-    p.add_argument('--model-dir',type=Path,default=Path('outputs/global5_models_v2_01'))
-    p.add_argument('--test-dir',type=Path,default=Path('outputs/global5_test_v2_01'))
-    p.add_argument('--pred-dir',type=Path,default=Path('outputs/global5_predictions_v2_01'))
-    p.add_argument('--report-dir',type=Path,default=Path('outputs/global5_handoff_audit_v2_01'))
+    p.add_argument('--prepared-dir',type=Path,default=Path('outputs/m3_ml/final/prepared'))
+    p.add_argument('--model-dir',type=Path,default=Path('outputs/m3_ml/final/models'))
+    p.add_argument('--test-dir',type=Path,default=Path('outputs/m3_ml/final/test'))
+    p.add_argument('--pred-dir',type=Path,default=Path('outputs/m3_ml/final/predictions'))
+    p.add_argument('--report-dir',type=Path,default=Path('outputs/m3_ml/final/audit'))
+    p.add_argument('--split',type=Path,default=Path('configs/m3_ml/publication_split.csv'))
+    p.add_argument('--manifest',type=Path,default=Path('configs/m3_ml/split_manifest.json'))
+    p.add_argument('--source-dir',type=Path,help='Portable root containing range_1 through range_5; overrides historical absolute paths')
     a=p.parse_args();r=a.repo.resolve()
     def path(x):return (r/x).resolve()
     prep,models,test,preds,report=map(path,[a.prepared_dir,a.model_dir,a.test_dir,a.pred_dir,a.report_dir])
     require(not report.exists(),'Refusing to overwrite existing audit output')
-    cfg=path(Path('configs/m3_global5_v2/global5_split_manifest_v2.json'))
-    split=path(Path('configs/m3_global5_v2/global5_publication_split_v2.csv'))
+    cfg=path(a.manifest)
+    split=path(a.split)
     sm=read(cfg)
     require(sm['status']=='PASS' and sm['protocol_id']=='M3_GLOBAL5_PUBLICATION_SPLIT_PRETRAIN_v2_2026-11-29',
             'Wrong V2 split manifest')
@@ -73,7 +76,7 @@ def main():
         require(ff.is_file() and digest(ff)==ml['models'][key]['sha256'],
                 f'{key} saved model checksum mismatch')
     for ran,record in sm['sources'].items():
-        f=Path(record['path'])
+        f=path(a.source_dir/('range_'+ran[1:])/'dataset_pairs.parquet') if a.source_dir else Path(record['path'])
         require(f.is_file() and f.stat().st_size==record['size_bytes'] and digest(f)==record['sha256'],
                 f'{ran} raw latest Drive source changed since V2 freeze')
     f=preds/'predictions.parquet'
@@ -121,6 +124,6 @@ def main():
             'no_training':True,'no_test_mrr_recomputed':True,
             'caveat':'Same four heldout publications as V1: historical Test data were previously evaluated; not a fresh blind test.'}
     (report/'HANDOFF_GLOBAL5_V2.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
-    print('[SUCCESS] Latest Global5 V2 SHA, schema, unique queries, partition split and provenance verified',flush=True)
+    print('[SUCCESS] M3 ML SHA, schema, unique queries, partition split and provenance verified',flush=True)
 
 if __name__=='__main__':main()

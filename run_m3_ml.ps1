@@ -1,9 +1,11 @@
-# Default: read-only source checks. Frozen configuration is already committed.
+# Milestone 3 - Reference Matching: Machine Learning & Evaluation.
+# Default is a read-only source check; every producing phase refuses overwrite.
 param(
     [ValidateSet('check','prepare','train','test','export','audit','all')]
     [string]$Phase = 'check',
     [ValidateRange(1,32)][int]$NumThreads = 4,
-    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]*$')][string]$RunId = 'v2_01',
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]*$')][string]$RunId = 'final',
+    [string]$InputDir = '.\data\m3\inputs',
     [string]$PythonExe = '',
     [string]$AuditReportDir = '',
     [switch]$DryRun
@@ -14,15 +16,15 @@ if (-not $PythonExe) {
     $localPython = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
     $PythonExe = if (Test-Path -LiteralPath $localPython) { $localPython } else { 'python' }
 }
-$cfg = '.\configs\m3_global5_v2'
-$prep = ".\outputs\global5_prepared_$RunId"
-$models = ".\outputs\global5_models_$RunId"
-$test = ".\outputs\global5_test_$RunId"
-$pred = ".\outputs\global5_predictions_$RunId"
-$audit = if ($AuditReportDir) { $AuditReportDir } else { ".\outputs\global5_handoff_audit_$RunId" }
-$split = "$cfg\global5_publication_split_v2.csv"
-$manifest = "$cfg\global5_split_manifest_v2.json"
-$src = '.\data\m3\global5_input_v2'
+$cfg = '.\configs\m3_ml'
+$runRoot = ".\outputs\m3_ml\$RunId"
+$prep = "$runRoot\prepared"
+$models = "$runRoot\models"
+$test = "$runRoot\test"
+$pred = "$runRoot\predictions"
+$audit = if ($AuditReportDir) { $AuditReportDir } else { "$runRoot\audit" }
+$split = "$cfg\publication_split.csv"
+$manifest = "$cfg\split_manifest.json"
 
 function Invoke-Python([string[]]$Arguments) {
     $command = @($PythonExe) + $Arguments
@@ -41,56 +43,57 @@ function Assert-NewOutput([string]$Path) {
 }
 function Assert-FrozenConfig {
     if (-not $DryRun -and (-not (Test-Path -LiteralPath $split) -or -not (Test-Path -LiteralPath $manifest))) {
-        throw 'Committed V2 split/manifest missing. Restore frozen configuration; do not select a new split.'
+        throw 'Frozen split/manifest missing. Restore configuration; do not select a new split.'
     }
 }
-function Prepare-Global5([switch]$CheckOnly) {
-    $arguments = @('-m','scripts.m3_global5_v2.M3_GLOBAL5_PREPARE_V2',
+function Prepare-M3([switch]$CheckOnly) {
+    $arguments = @('-m','src.m3_matching.ml.prepare',
         '--split',$split,'--manifest',$manifest,
-        '--r1',"$src\range_1\dataset_pairs.parquet",
-        '--r2',"$src\range_2\dataset_pairs.parquet",
-        '--r3',"$src\range_3\dataset_pairs.parquet",
-        '--r4',"$src\range_4\dataset_pairs.parquet",
-        '--r5',"$src\range_5\dataset_pairs.parquet",'--out-dir',$prep)
+        '--r1',"$InputDir\range_1\dataset_pairs.parquet",
+        '--r2',"$InputDir\range_2\dataset_pairs.parquet",
+        '--r3',"$InputDir\range_3\dataset_pairs.parquet",
+        '--r4',"$InputDir\range_4\dataset_pairs.parquet",
+        '--r5',"$InputDir\range_5\dataset_pairs.parquet",'--out-dir',$prep)
     if ($CheckOnly) { $arguments += '--check-only' }
     Invoke-Python -Arguments $arguments
 }
-function Train-Global5 {
-    Invoke-Python -Arguments @('-m','scripts.m3_global5_v2.M3_GLOBAL5_TRAIN_VALIDATE_V2',
+function Train-M3 {
+    Invoke-Python -Arguments @('-m','src.m3_matching.ml.train_validate',
         '--prepared-dir',$prep,'--out-dir',$models,'--num-threads',"$NumThreads")
 }
-function Test-Global5 {
-    Invoke-Python -Arguments @('-m','scripts.m3_global5.M3_GLOBAL5_TEST_AND_EXPORT',
+function Test-M3 {
+    Invoke-Python -Arguments @('-m','src.m3_matching.ml.evaluate_export',
         '--phase','test','--prepared-dir',$prep,'--model-dir',$models,
         '--split',$split,'--manifest',$manifest,'--out-dir',$test)
 }
-function Export-Global5 {
-    Invoke-Python -Arguments @('-m','scripts.m3_global5.M3_GLOBAL5_TEST_AND_EXPORT',
+function Export-M3 {
+    Invoke-Python -Arguments @('-m','src.m3_matching.ml.evaluate_export',
         '--phase','export','--prepared-dir',$prep,'--model-dir',$models,
         '--split',$split,'--manifest',$manifest,'--out-dir',$pred)
 }
-function Audit-Global5 {
-    Invoke-Python -Arguments @('-m','scripts.m3_global5_v2.M3_GLOBAL5_HANDOFF_AUDIT_V2',
+function Audit-M3 {
+    Invoke-Python -Arguments @('-m','src.m3_matching.ml.audit',
         '--repo','.','--prepared-dir',$prep,'--model-dir',$models,
-        '--test-dir',$test,'--pred-dir',$pred,'--report-dir',$audit)
+        '--test-dir',$test,'--pred-dir',$pred,'--report-dir',$audit,
+        '--split',$split,'--manifest',$manifest,'--source-dir',$InputDir)
 }
 Push-Location $PSScriptRoot
 try {
     Assert-FrozenConfig
     switch ($Phase) {
-        'check' { Prepare-Global5 -CheckOnly }
-        'prepare' { Assert-NewOutput $prep; Prepare-Global5 }
-        'train' { Assert-NewOutput $models; Train-Global5 }
-        'test' { Assert-NewOutput $test; Test-Global5 }
-        'export' { Assert-NewOutput $pred; Export-Global5 }
-        'audit' { Assert-NewOutput $audit; Audit-Global5 }
+        'check' { Prepare-M3 -CheckOnly }
+        'prepare' { Assert-NewOutput $prep; Prepare-M3 }
+        'train' { Assert-NewOutput $models; Train-M3 }
+        'test' { Assert-NewOutput $test; Test-M3 }
+        'export' { Assert-NewOutput $pred; Export-M3 }
+        'audit' { Assert-NewOutput $audit; Audit-M3 }
         'all' {
             foreach ($path in @($prep,$models,$test,$pred,$audit)) { Assert-NewOutput $path }
-            Prepare-Global5
-            Train-Global5
-            Test-Global5
-            Export-Global5
-            Audit-Global5
+            Prepare-M3
+            Train-M3
+            Test-M3
+            Export-M3
+            Audit-M3
         }
     }
     Write-Host "[DONE] Phase $Phase completed" -ForegroundColor Green

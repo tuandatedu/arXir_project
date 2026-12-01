@@ -14,7 +14,7 @@ file có đủ configs `papers`, `references`, `elements`, `hierarchy`, `bibtex`
 còn thiếu. Không cần custom loading script.
 
 `split: train` trong YAML là tên split để Hub đọc một bảng, **không phải** gán
-lại partition ML. `predictions.partition` vẫn giữ train/valid/test của Global5.
+lại partition ML. `predictions.partition` vẫn giữ train/valid/test của M3.
 Không lọc Test ra khỏi predictions hoặc đổi GT để phù hợp YAML.
 
 ```text
@@ -34,7 +34,7 @@ Không lọc Test ra khỏi predictions hoặc đổi GT để phù hợp YAML.
       references chỉ chứa arXiv-keyed rows.
 - [ ] Chủ M2 cung cấp `elements`, `hierarchy`, `bibtex`, version/hash và schema
       deduplicate nhiều versions; xác nhận `arxiv_id` nhất quán với M1/M3.
-- [ ] Chủ ML bàn giao predictions V2, SHA256
+- [ ] Chủ ML bàn giao predictions chính thức, SHA256
       `3d4cec3ea72751a91d69e011e011ece4f5afa9cba74373946b018d7152910cbb`,
       795.725 rows, cùng prepared/model/predictions manifests và handoff PASS.
 - [ ] Kiểm 9 cột: `arxiv_id,partition,citation_key,groundtruth_arxiv_id,cand_1..cand_5`;
@@ -42,7 +42,7 @@ Không lọc Test ra khỏi predictions hoặc đổi GT để phù hợp YAML.
 - [ ] Tất cả schema phẳng, chỉ primitive hoặc `list[string]` một cấp;
       không nhét `external_ids` object/JSON blob vào official tables.
 - [ ] Chốt provenance 120 Train publications unverified, hạn chế holdouts từng
-      được xem ở V1 và phạm vi số thành viên `k` cho split.
+      được xem trong thí nghiệm lịch sử và phạm vi số thành viên `k` cho split.
 - [ ] Chia shards mà không đổi dữ liệu; lưu hash từng shard và manifest
       liên kết file predictions gốc. Hash shard có thể khác hash file gốc.
 - [ ] Điền tác giả, nguồn, version và license đã xác nhận; không tự chọn license.
@@ -53,3 +53,7 @@ Không lọc Test ra khỏi predictions hoặc đổi GT để phù hợp YAML.
 `src/m3_matching/export_hf.py` vẫn là stub. Không dùng exporter giả hoặc nói đã
 publish đủ 6 bảng. Việc hoàn thiện/upload thuộc thành viên Hugging Face;
 [MERGE_READINESS](../../MERGE_READINESS.md) ghi phần cần phối hợp.
+
+Bộ nhận từ phần ML: [submission/m3_ml](../../submission/m3_ml/README.md).
+Chỉ `predictions.parquet` là bảng cần tích hợp; JSON, models và provenance là
+bằng chứng kỹ thuật, không thêm thành configs dữ liệu. Không upload ZIP nghiên cứu.

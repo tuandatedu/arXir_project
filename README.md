@@ -13,13 +13,13 @@ quy định Top-5, MRR@5 và sáu bảng Parquet của dataset cuối cùng.
 | --- | --- | --- |
 | M1 | `src/m1_crawling/`: metadata, mọi version `.tex/.bib`, references Semantic Scholar | [README M1](src/m1_crawling/README.md) |
 | M2 | `src/m2_parsing/`: đường biên dịch, hierarchy, cleanup, BibTeX và dedup | [README M2](src/m2_parsing/README.md) |
-| M3 | `src/m3_matching/`, `scripts/m3_global5_v2/`: dữ liệu cặp, huấn luyện, đánh giá và Top-5 | [README M3](src/m3_matching/README.md) |
+| M3 | `src/m3_matching/`: dữ liệu cặp, huấn luyện, đánh giá và Top-5 | [README M3](src/m3_matching/README.md) |
 | Utils / schema | `src/common/`: ID, I/O, schema phẳng và đo tài nguyên | [README chung](src/common/README.md) |
 | Hugging Face | Thành viên xuất bản tích hợp năm bảng M1/M2 với `predictions` của ML | [Checklist + dataset card](docs/huggingface/README.md) |
 
 Luồng đọc: README này tổng quan M1–M3 → README Milestone 3 trong bảng trên,
 trình bày đầy đủ Data Preparation và Machine Learning & Evaluation → tài liệu
-kỹ thuật Global5 V2 được liên kết từ README Milestone 3 khi cần chi tiết ML.
+kỹ thuật M3 Machine Learning & Evaluation được liên kết từ README Milestone 3 khi cần chi tiết ML.
 
 Phần ML dùng các feature/nhãn do upstream bàn giao, không nhận là tác giả
 Cleaning, Labeling hoặc Feature Engineering. Không đưa references thiếu
@@ -29,7 +29,7 @@ Quy trình M3 hiện hành:
 `Cleaning → Labeling → 14 Features → Chọn 13 Features → Train LR13/LightGBM13 → Validation → Test → Top-5 Predictions`.
 LR13 là mô hình chính, LightGBM13 là đối chứng phi tuyến; cả hai đã được huấn
 luyện trên Train và đánh giá trên Validation/Test. B1/B2 là baselines không
-cần huấn luyện. [Runner Global5 V2](M3_GLOBAL5_V2_RUN.ps1) vận hành phần ML
+cần huấn luyện. [Runner M3 Machine Learning & Evaluation](run_m3_ml.ps1) vận hành phần ML
 từ Prepare theo split đã khóa đến đánh giá và xuất predictions bằng LR13.
 
 ## Môi trường
@@ -43,15 +43,15 @@ mọi run lịch sử đều được huấn luyện với cùng toàn bộ phi�
 cd C:\1_HDD\IntroDS_M3\arXir_project_ML
 py -3.13 -m venv .venv
 # Chỉ ML/evaluation từ pair datasets có sẵn:
-.\.venv\Scripts\python.exe -m pip install -r requirements-m3-global5.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-m3-ml.txt
 # Để khớp môi trường kiểm thử hiện tại trên Python 3.13:
-# .\.venv\Scripts\python.exe -m pip install -r requirements-m3-global5-v2-tested.txt
+# .\.venv\Scripts\python.exe -m pip install -r requirements-m3-ml-tested.txt
 ```
 
 Nếu làm cả M1/M2 và phần chuẩn bị dữ liệu M3:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r src/requirements.txt -r requirements-m3-global5.txt
+.\.venv\Scripts\python.exe -m pip install -r src/requirements.txt -r requirements-m3-ml.txt
 ```
 
 ML cần NumPy, pandas, PyArrow, scikit-learn, joblib và LightGBM 4.7.0;
@@ -64,26 +64,20 @@ của hệ thống. Không commit API keys, dữ liệu, model `.joblib` hoặc 
 
 ```text
 src/{common,m1_crawling,m2_parsing,m3_matching}/  # phần của các thành viên
-scripts/m3_global5_v2/                         # Prepare, Train/Valid, Handoff V2
-scripts/m3_global5/                            # implementation Test/Export dùng trainer V2
-configs/m3_global5_v2/                         # CSV split + manifest SHA256 bất biến
-docs/m3_global5_v2/                            # hướng dẫn ML hiện tại
-docs/history/                                 # giải thích hai JSON bằng chứng V1 tối thiểu
-docs/huggingface/                              # card template, chưa phải dataset đã publish
-results/m3_global5_v2/                         # JSON kết quả đã khóa, bản sao nguyên byte
-data/m3/global5_input_v2/range_1/dataset_pairs.parquet
-data/m3/global5_input_v2/range_2/dataset_pairs.parquet
-data/m3/global5_input_v2/range_3/dataset_pairs.parquet
-data/m3/global5_input_v2/range_4/dataset_pairs.parquet
-data/m3/global5_input_v2/range_5/dataset_pairs.parquet
-outputs/                                      # local-only, không có trong Git
+src/m3_matching/ml/                            # Prepare, Train/Validate, Test/Export, Audit
+configs/m3_ml/                                 # CSV split + manifest SHA256 bất biến
+docs/m3_ml/                                    # hướng dẫn ML chính thức
+docs/huggingface/                              # checklist cho thành viên xuất bản
+submission/m3_ml/                              # một bộ kết quả chính thức; Parquet/model local-only
+data/m3/inputs/range_{1..5}/dataset_pairs.parquet # năm input được cung cấp riêng
+outputs/m3_ml/<RunId>/                          # output khi tái lập, không có trong Git
 ```
 
 M1/M2 tạo `papers`, `references`, `elements`, `hierarchy`, `bibtex`;
 thành viên M3 dữ liệu tạo nhãn và pair features. Input ML là **năm file đầy đủ
 `dataset_pairs.parquet`**, không dùng năm `train_pairs.parquet` của các split cũ.
 Link nguồn, kích thước và SHA256 nằm trong
-[manifest V2](configs/m3_global5_v2/global5_split_manifest_v2.json).
+[manifest](configs/m3_ml/split_manifest.json).
 Các đường dẫn Windows trong manifest là lịch sử của máy chạy; trên máy khác
 đặt file cùng nội dung vào cấu trúc trên. Không sửa hash để chấp nhận file khác.
 
@@ -104,31 +98,30 @@ Các đường dẫn Windows trong manifest là lịch sử của máy chạy; t
 4. Kiểm tra nguồn, rồi chạy từng phase ML với **một RunId mới**:
 
    ```powershell
-   .\M3_GLOBAL5_V2_RUN.ps1 -Phase check
-   .\M3_GLOBAL5_V2_RUN.ps1 -Phase all -RunId v2_repro_01 -DryRun
+   .\run_m3_ml.ps1 -Phase check
+   .\run_m3_ml.ps1 -Phase all -RunId run_01 -DryRun
    # Những lệnh sau thực sự tạo dữ liệu/train/evaluate; chỉ chạy khi cần tái lập:
-   .\M3_GLOBAL5_V2_RUN.ps1 -Phase prepare -RunId v2_repro_01
-   .\M3_GLOBAL5_V2_RUN.ps1 -Phase train   -RunId v2_repro_01
-   .\M3_GLOBAL5_V2_RUN.ps1 -Phase test    -RunId v2_repro_01
-   .\M3_GLOBAL5_V2_RUN.ps1 -Phase export  -RunId v2_repro_01
-   .\M3_GLOBAL5_V2_RUN.ps1 -Phase audit   -RunId v2_repro_01
+   .\run_m3_ml.ps1 -Phase prepare -RunId run_01
+   .\run_m3_ml.ps1 -Phase train   -RunId run_01
+   .\run_m3_ml.ps1 -Phase test    -RunId run_01
+   .\run_m3_ml.ps1 -Phase export  -RunId run_01
+   .\run_m3_ml.ps1 -Phase audit   -RunId run_01
    ```
 
 `train` gồm cả Validation và B1/B2 comparison; `test` kiểm model lock trước
 khi đánh giá. `all` tương đương năm phase cuối, **không chạy freeze**, và từ chối
 nếu bất kỳ output tương ứng đã tồn tại. Mặc định không truyền phase chỉ chạy
-`check`, không train. Config V2 đã có trong Git; generator và phase `freeze`
-đã được xóa. Tái lập bằng Prepare từ năm input đúng hash và split đã khóa.
+`check`, không train. Config đã có trong Git; công cụ khởi tạo snapshot không phải phase vận hành. Tái lập bằng Prepare từ năm input đúng hash và split đã khóa.
 Xem README Milestone 3 và tài liệu kỹ thuật được dẫn từ đó để gọi trực tiếp
 từng Python module.
 
 **Không dùng `src.m3_matching.run_m3` làm entrypoint ML:** module đó và exporter
 Hugging Face tổng thể vẫn có stub. Hướng dẫn cũ trong tài liệu thành viên không
-thay cho runner Global5 V2 này.
+thay cho runner M3 Machine Learning & Evaluation này.
 
-## Kết quả đã khóa và giới hạn
+## Kết quả chính thức đã khóa và giới hạn
 
-Đọc từ [JSON V2](results/m3_global5_v2/), không train/tính lại Test khi viết README:
+Đọc từ [bằng chứng chính thức](submission/m3_ml/), không train/tính lại Test khi viết README:
 
 | Hạng mục | Kết quả |
 | --- | --- |
@@ -139,7 +132,7 @@ thay cho runner Global5 V2 này.
 | Handoff audit | PASS; schema 9 cột, hash và query counts đã được kiểm |
 
 LR13 đạt MRR@5 cao nhất trên Validation (**0.588710**). Theo
-[Test JSON V2](results/m3_global5_v2/global5_test_metrics.json), B1, B2, LR13
+[Test JSON](submission/m3_ml/test_metrics.json), B1, B2, LR13
 và LightGBM13 đều đạt **0.833333** trên Test; vì vậy chưa có bằng chứng LR13
 vượt baseline trên Test.
 
@@ -149,16 +142,16 @@ author/year; bỏ feature `doi_match` không tự loại hết bias của nhãn.
 
 **Giới hạn bắt buộc công khai:** 120 Train publications chưa xác minh provenance
 nguồn nhãn với map trước; Test publications đã từng xuất hiện trong V1 lịch sử,
-nên V2 không phải blind Test hoàn toàn mới. Statement nhân số publication
-manual/auto holdout theo số thành viên `k`; split Global5 này giữ 1 manual +
+nên Test không phải blind holdout hoàn toàn mới. Statement nhân số publication
+manual/auto holdout theo số thành viên `k`; split này giữ 1 manual +
 1 auto mỗi holdout, tương ứng `k=1`. Nhóm phải xác nhận phạm vi chấm `k` trước
 nộp, không tự đổi split đã khóa trong đợt chuẩn hóa này.
 
 ## Kiểm thử và bàn giao
 
 ```powershell
-.\.venv\Scripts\python.exe -B -m pytest tests/test_m3_global5_contract.py tests/test_m3_global5_v2_contract.py -q -p no:cacheprovider
-.\.venv\Scripts\python.exe -m scripts.m3_global5_v2.M3_GLOBAL5_PREPARE_V2 --help
+.\.venv\Scripts\python.exe -B -m pytest tests/test_m3_ml_metrics.py tests/test_m3_ml_contract.py -q -p no:cacheprovider
+.\.venv\Scripts\python.exe -m src.m3_matching.ml.prepare --help
 ```
 
 Tests dùng dữ liệu giả lập cho hashing, split, labels, stable ranking, Top-5 và
@@ -166,11 +159,12 @@ schema; không fit model đầy đủ hoặc tính lại Test thật. `check` ki
 SHA256 **trước khi Prepare tạo output**. Byte CSV split được bảo toàn qua Git
 bằng `.gitattributes`, kể cả trên Linux.
 
-Đầu ra bàn giao chính là `outputs/global5_predictions_<RunId>/predictions.parquet`
-cùng manifests/model lock và kết quả audit; schema và cách tái lập được trình
-bày trong README Milestone 3 ở bảng phân công trên.
+Đầu ra bàn giao chính là `submission/m3_ml/predictions.parquet`, cùng evidence
+đã khóa. Outputs tại `outputs/m3_ml/<RunId>/` chỉ dành cho tái lập; không thay
+thế bộ kết quả chính thức. Schema và cách tái lập được trình bày trong README
+Milestone 3 ở bảng phân công trên.
 [MERGE_READINESS.md](MERGE_READINESS.md) ghi KEEP/ARCHIVE/DELETE, tests và việc
 phối hợp Hugging Face. Nhánh này **chưa merge vào main**, chưa tuyên bố dataset
-đã publish. Scripts thí nghiệm Range1/V1 đã xóa khỏi nhánh hiện tại; Git vẫn
-lưu lịch sử. [Bằng chứng V1 tối thiểu](docs/history/README.md) giải thích việc
-Test đã từng được xem, không dùng thay kết quả V2.
+đã publish. Thử nghiệm nghiên cứu được lưu ZIP ngoài repository;
+[provenance](submission/m3_ml/provenance.json) công khai việc Test đã từng được
+xem. Bộ bàn giao hiện tại nằm trong `submission/m3_ml/`, không gồm các ZIP cũ.

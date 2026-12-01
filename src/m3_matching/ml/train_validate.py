@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One global-5-Range ML experiment: train on group Train, validate on group Valid.
+"""Milestone 3 Reference Matching: train on group Train, validate on group Valid.
 
 Never reads Test. Two ML models (LR13, LightGBM13) plus B1/B2 ranking controls.
 Uses disk-backed memmap to avoid loading a giant pandas Training frame.
@@ -154,7 +154,7 @@ def main():
           'test_was_not_opened':True,'selection_protocol':'LR13 preselected prior to global test. No test tuning.'}
   (args.out_dir/'global5_pretest_model_lock.json').write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
   for method,m in scores.items():print(f'[VALID] {method} MRR@5={m["mrr_at_5_all"]:.6f}; positives={m["positive_queries"]}; null={m["gt_null_queries"]}',flush=True)
-  print('[SUCCESS] Global5 LR13 and LightGBM trained; VALID checked; GLOBAL TEST UNOPENED.',flush=True)
+  print('[SUCCESS] M3 ML LR13 and LightGBM trained; VALID checked; GLOBAL TEST UNOPENED.',flush=True)
  finally:
   for f in [raw,lab]:
    if f.exists():

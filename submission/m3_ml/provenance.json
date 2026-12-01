@@ -1,0 +1,23 @@
+{
+  "source_commit": "cf20903488e92607f4eb248a96f0749b8960d0ed",
+  "historical_test_publications": [
+    "2604.01323",
+    "2603.18656"
+  ],
+  "caveat": "Test publications were evaluated before the current frozen run; this is not a fresh blind holdout.",
+  "archive": "M3_Previous_Global_Runs.zip",
+  "evidence": [
+    {
+      "git_path": "results/m3_global5/global5_pretest_model_lock.json",
+      "git_blob_sha256": "ecd58a140dc57deace07f06829e7192c2bb12c5a60279e2ff11ff89d7af9348a",
+      "local_archived_sha256": "1b8756cafad832d4860e5536683d659c7ab4a71bc1c70fdc19fa4cb06e73793a",
+      "zip_member": "pre_submission_layout/results/m3_global5/global5_pretest_model_lock.json"
+    },
+    {
+      "git_path": "results/m3_global5/global5_test_metrics.json",
+      "git_blob_sha256": "39cce2bf577ed13823b22fcdda9b6a8d8df9b8d4a000028d0874228c44801f7f",
+      "local_archived_sha256": "1d246d5c7d07944d14ffdd9421530a9bd34dbcc65feef99546366e99db004c3a",
+      "zip_member": "pre_submission_layout/results/m3_global5/global5_test_metrics.json"
+    }
+  ]
+}

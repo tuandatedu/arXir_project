@@ -17,3 +17,7 @@ outputs/**/*.parquet
 
 # M3: all trained models, intermediate outputs, and large predictions are local
 outputs/
+
+# Official M3 handoff data and trained weights are supplied separately.
+submission/m3_ml/*.parquet
+submission/m3_ml/models/
