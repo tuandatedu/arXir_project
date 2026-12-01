@@ -13,14 +13,13 @@ quy định Top-5, MRR@5 và sáu bảng Parquet của dataset cuối cùng.
 | --- | --- | --- |
 | M1 | `src/m1_crawling/`: metadata, mọi version `.tex/.bib`, references Semantic Scholar | [README M1](src/m1_crawling/README.md) |
 | M2 | `src/m2_parsing/`: đường biên dịch, hierarchy, cleanup, BibTeX và dedup | [README M2](src/m2_parsing/README.md) |
-| M3 — Người 1: Data Preparation | `src/m3_matching/`: Cleaning, Manual/Automatic Labeling, Feature Engineering (14 features), Candidate Pair Dataset và publication-level split | [README chung M3](src/m3_matching/README.md) |
-| M3 — Người 2: Machine Learning & Evaluation | `scripts/m3_global5_v2/`: tiếp nhận cặp/nhãn, chọn 13 features loại `doi_match`, LR13/LightGBM13, baselines B1/B2, MRR@5, Top-5 và Predictions | [README kỹ thuật ML Global5 V2](docs/m3_global5_v2/README.md) |
+| M3 | `src/m3_matching/`, `scripts/m3_global5_v2/`: dữ liệu cặp, huấn luyện, đánh giá và Top-5 | [README M3](src/m3_matching/README.md) |
 | Utils / schema | `src/common/`: ID, I/O, schema phẳng và đo tài nguyên | [README chung](src/common/README.md) |
 | Hugging Face | Thành viên xuất bản tích hợp năm bảng M1/M2 với `predictions` của ML | [Checklist + dataset card](docs/huggingface/README.md) |
 
-Luồng đọc: README này tổng quan M1–M3 → [README chung Milestone 3](src/m3_matching/README.md)
-trình bày đầy đủ Data Preparation và Machine Learning & Evaluation →
-[README kỹ thuật Global5 V2](docs/m3_global5_v2/README.md) giải thích chi tiết phần ML.
+Luồng đọc: README này tổng quan M1–M3 → README Milestone 3 trong bảng trên,
+trình bày đầy đủ Data Preparation và Machine Learning & Evaluation → tài liệu
+kỹ thuật Global5 V2 được liên kết từ README Milestone 3 khi cần chi tiết ML.
 
 Phần ML dùng các feature/nhãn do upstream bàn giao, không nhận là tác giả
 Cleaning, Labeling hoặc Feature Engineering. Không đưa references thiếu
@@ -120,7 +119,8 @@ khi đánh giá. `all` tương đương năm phase cuối, **không chạy freez
 nếu bất kỳ output tương ứng đã tồn tại. Mặc định không truyền phase chỉ chạy
 `check`, không train. Config V2 đã có trong Git; generator và phase `freeze`
 đã được xóa. Tái lập bằng Prepare từ năm input đúng hash và split đã khóa.
-Xem README ML để gọi trực tiếp từng Python module.
+Xem README Milestone 3 và tài liệu kỹ thuật được dẫn từ đó để gọi trực tiếp
+từng Python module.
 
 **Không dùng `src.m3_matching.run_m3` làm entrypoint ML:** module đó và exporter
 Hugging Face tổng thể vẫn có stub. Hướng dẫn cũ trong tài liệu thành viên không
@@ -167,7 +167,8 @@ SHA256 **trước khi Prepare tạo output**. Byte CSV split được bảo toà
 bằng `.gitattributes`, kể cả trên Linux.
 
 Đầu ra bàn giao chính là `outputs/global5_predictions_<RunId>/predictions.parquet`
-cùng manifests/model lock và kết quả audit; xem [schema và tái lập](docs/m3_global5_v2/README.md).
+cùng manifests/model lock và kết quả audit; schema và cách tái lập được trình
+bày trong README Milestone 3 ở bảng phân công trên.
 [MERGE_READINESS.md](MERGE_READINESS.md) ghi KEEP/ARCHIVE/DELETE, tests và việc
 phối hợp Hugging Face. Nhánh này **chưa merge vào main**, chưa tuyên bố dataset
 đã publish. Scripts thí nghiệm Range1/V1 đã xóa khỏi nhánh hiện tại; Git vẫn
