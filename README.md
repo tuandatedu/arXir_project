@@ -13,14 +13,25 @@ quy định Top-5, MRR@5 và sáu bảng Parquet của dataset cuối cùng.
 | --- | --- | --- |
 | M1 | `src/m1_crawling/`: metadata, mọi version `.tex/.bib`, references Semantic Scholar | [README M1](src/m1_crawling/README.md) |
 | M2 | `src/m2_parsing/`: đường biên dịch, hierarchy, cleanup, BibTeX và dedup | [README M2](src/m2_parsing/README.md) |
-| M3 dữ liệu | `src/m3_matching/`: Cleaning, Labeling, 14 Features và candidate-pair datasets, do thành viên dữ liệu phụ trách | [README M3 dữ liệu](src/m3_matching/README.md) |
-| M3 mô hình | `scripts/m3_global5_v2/`: Prepare theo split đã khóa, LR13, LightGBM13, Validation/Test, Top-5 và handoff | [README ML Global5 V2](docs/m3_global5_v2/README.md) |
+| M3 — Người 1: Data Preparation | `src/m3_matching/`: Cleaning, Manual/Automatic Labeling, Feature Engineering (14 features), Candidate Pair Dataset và publication-level split | [README chung M3](src/m3_matching/README.md) |
+| M3 — Người 2: Machine Learning & Evaluation | `scripts/m3_global5_v2/`: tiếp nhận cặp/nhãn, chọn 13 features loại `doi_match`, LR13/LightGBM13, baselines B1/B2, MRR@5, Top-5 và Predictions | [README kỹ thuật ML Global5 V2](docs/m3_global5_v2/README.md) |
 | Utils / schema | `src/common/`: ID, I/O, schema phẳng và đo tài nguyên | [README chung](src/common/README.md) |
 | Hugging Face | Thành viên xuất bản tích hợp năm bảng M1/M2 với `predictions` của ML | [Checklist + dataset card](docs/huggingface/README.md) |
+
+Luồng đọc: README này tổng quan M1–M3 → [README chung Milestone 3](src/m3_matching/README.md)
+trình bày đầy đủ Data Preparation và Machine Learning & Evaluation →
+[README kỹ thuật Global5 V2](docs/m3_global5_v2/README.md) giải thích chi tiết phần ML.
 
 Phần ML dùng các feature/nhãn do upstream bàn giao, không nhận là tác giả
 Cleaning, Labeling hoặc Feature Engineering. Không đưa references thiếu
 arXiv ID vào pool M3. Công trình đúng nằm ngoài pool vẫn có thể không ghép được.
+
+Quy trình M3 hiện hành:
+`Cleaning → Labeling → 14 Features → Chọn 13 Features → Train LR13/LightGBM13 → Validation → Test → Top-5 Predictions`.
+LR13 là mô hình chính, LightGBM13 là đối chứng phi tuyến; cả hai đã được huấn
+luyện trên Train và đánh giá trên Validation/Test. B1/B2 là baselines không
+cần huấn luyện. [Runner Global5 V2](M3_GLOBAL5_V2_RUN.ps1) vận hành phần ML
+từ Prepare theo split đã khóa đến đánh giá và xuất predictions bằng LR13.
 
 ## Môi trường
 
@@ -126,6 +137,11 @@ thay cho runner Global5 V2 này.
 | Validation, 248 queries | B1 0.582661; B2 0.585685; LR13 **0.588710**; LightGBM13 0.586694 |
 | Test, LR13 chính | **MRR@5 0.833333**, 54 queries |
 | Handoff audit | PASS; schema 9 cột, hash và query counts đã được kiểm |
+
+LR13 đạt MRR@5 cao nhất trên Validation (**0.588710**). Theo
+[Test JSON V2](results/m3_global5_v2/global5_test_metrics.json), B1, B2, LR13
+và LightGBM13 đều đạt **0.833333** trên Test; vì vậy chưa có bằng chứng LR13
+vượt baseline trên Test.
 
 LR13 được chọn trước Test. GT null có RR=0 theo metric đang dùng; đây không
 phải accuracy hoặc mô hình abstention. Nhãn tự động có thể dựa vào DOI/title/
