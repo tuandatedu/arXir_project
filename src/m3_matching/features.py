@@ -187,6 +187,15 @@ def pair_feature_vector(
         f_year_missing = 1.0
 
     # 5. Đặc trưng DOI (luôn so trên dạng đã chuẩn hóa)
+    # ĐIỂM KHÁC BIỆT CHÍNH CỦA M3:
+    # - Tách DOI thành đặc trưng 3 trạng thái thay vì dùng làm luật cứng:
+    #     +1  : cả hai phía có DOI và trùng sau chuẩn hóa
+    #     -1  : cả hai phía có DOI nhưng khác nhau
+    #      0  : thiếu DOI ở một hoặc cả hai phía
+    # - Nguồn DOI: trường DOI của BibTeX + raw response M1 (externalIds.DOI),
+    #   nhờ vậy tận dụng DOI đã crawl mà không cần join thêm bảng.
+    # - Khi DOI trùng, tín hiệu gần như quyết định; khi thiếu, mô hình dựa vào
+    #   tổ hợp title/author/year. Vì vậy KHÔNG gộp DOI vào rule matching.
     doi1 = bib.get("doi_norm") or normalize_doi(bib.get("doi"))
     doi2 = ref.get("doi_norm") or normalize_doi(
         ref.get("doi") or ref.get("ref_doi") or ref.get("DOI")
