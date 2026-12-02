@@ -1,0 +1,93 @@
+{
+  "status": "PASS",
+  "split_protocol": "M3_GLOBAL5_PUBLICATION_SPLIT_PRETRAIN_v2_2026-11-29",
+  "split_csv_sha256": "95daea87143e14fd3d7011abf82fa9d144e4ad31c6d596741f4a4fd68905ef51",
+  "source_parquet": {
+    "R1": {
+      "path": "C:\\1_HDD\\IntroDS_M3\\arXir_project_ML\\data\\m3\\global5_input_v2\\range_1\\dataset_pairs.parquet",
+      "size_bytes": 41481039,
+      "sha256": "54305473a855a9182362d2369d3ef9d0c63c5e3b611b5ed36179366e58d3716e",
+      "pairs": 4193485,
+      "publications": 3668
+    },
+    "R2": {
+      "path": "C:\\1_HDD\\IntroDS_M3\\arXir_project_ML\\data\\m3\\global5_input_v2\\range_2\\dataset_pairs.parquet",
+      "size_bytes": 45986092,
+      "sha256": "683892a2e2277d76882c0fd684c3259b0a145ed8be7a02f4845ff21de1a4eb05",
+      "pairs": 4616907,
+      "publications": 3817
+    },
+    "R3": {
+      "path": "C:\\1_HDD\\IntroDS_M3\\arXir_project_ML\\data\\m3\\global5_input_v2\\range_3\\dataset_pairs.parquet",
+      "size_bytes": 48146653,
+      "sha256": "4b127420f761d718dbfe66c8d14847ef707752e690a2a6e7a915af3c8d2c15ae",
+      "pairs": 4907963,
+      "publications": 3776
+    },
+    "R4": {
+      "path": "C:\\1_HDD\\IntroDS_M3\\arXir_project_ML\\data\\m3\\global5_input_v2\\range_4\\dataset_pairs.parquet",
+      "size_bytes": 43980254,
+      "sha256": "3bdd3cf94088db18cfa234c4fe6a36215840d02581234799f5fe30582943d0f8",
+      "pairs": 4472722,
+      "publications": 3591
+    },
+    "R5": {
+      "path": "C:\\1_HDD\\IntroDS_M3\\arXir_project_ML\\data\\m3\\global5_input_v2\\range_5\\dataset_pairs.parquet",
+      "size_bytes": 51651944,
+      "sha256": "f2e6c1f4e559b2c5b63cc77d5a82077b0765579f7510320cd2775f46c9e149ac",
+      "pairs": 5233949,
+      "publications": 3790
+    }
+  },
+  "partition": {
+    "train": {
+      "path": "outputs\\global5_prepared_v2_01\\train_pairs.parquet",
+      "pairs": 23392306,
+      "queries": 795423,
+      "publications": 18638,
+      "sha256": "23164e0aaee4ab5fdafd12446ada9dcb24ca76ba6a23612f7ce4ba2efdba1bdc"
+    },
+    "valid": {
+      "path": "outputs\\global5_prepared_v2_01\\valid_pairs.parquet",
+      "pairs": 28208,
+      "queries": 248,
+      "publications": 2,
+      "sha256": "09b9924ac837950acee790cfc6f57ccb7fa9904dc6e9d5921cc217388360241a"
+    },
+    "test": {
+      "path": "outputs\\global5_prepared_v2_01\\test_pairs.parquet",
+      "pairs": 4512,
+      "queries": 54,
+      "publications": 2,
+      "sha256": "c634025c3eb71b7447477d2931d58f3749b4f42d3b42f38f45c54a2b9df40303"
+    }
+  },
+  "all_pairs": 23425026,
+  "all_queries": 795725,
+  "no_model_or_test_evaluation": true,
+  "frozen_holdouts": {
+    "valid": [
+      "2604.00125",
+      "2604.03553"
+    ],
+    "test": [
+      "2604.01323",
+      "2603.18656"
+    ]
+  },
+  "features": [
+    "title_levenshtein",
+    "title_token_sort",
+    "title_token_set",
+    "title_jaccard",
+    "title_exact",
+    "title_len_diff_ratio",
+    "author_jaccard",
+    "author_first_match",
+    "author_any_match",
+    "year_diff",
+    "year_exact",
+    "year_missing",
+    "cite_count"
+  ]
+}

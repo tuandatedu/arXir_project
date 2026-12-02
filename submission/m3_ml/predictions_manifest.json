@@ -1,0 +1,50 @@
+{
+  "status": "PASS",
+  "scope": "5 ranges unified",
+  "primary": "LR13",
+  "model_sha256": "8274f0fcbfebb6430bc3183984818f747a48333c9e459a9f7dbc6356a6c94cb2",
+  "split_csv_sha256": "95daea87143e14fd3d7011abf82fa9d144e4ad31c6d596741f4a4fd68905ef51",
+  "prepared_manifest": {
+    "train": {
+      "path": "outputs\\global5_prepared_v2_01\\train_pairs.parquet",
+      "pairs": 23392306,
+      "queries": 795423,
+      "publications": 18638,
+      "sha256": "23164e0aaee4ab5fdafd12446ada9dcb24ca76ba6a23612f7ce4ba2efdba1bdc"
+    },
+    "valid": {
+      "path": "outputs\\global5_prepared_v2_01\\valid_pairs.parquet",
+      "pairs": 28208,
+      "queries": 248,
+      "publications": 2,
+      "sha256": "09b9924ac837950acee790cfc6f57ccb7fa9904dc6e9d5921cc217388360241a"
+    },
+    "test": {
+      "path": "outputs\\global5_prepared_v2_01\\test_pairs.parquet",
+      "pairs": 4512,
+      "queries": 54,
+      "publications": 2,
+      "sha256": "c634025c3eb71b7447477d2931d58f3749b4f42d3b42f38f45c54a2b9df40303"
+    }
+  },
+  "schema": [
+    "arxiv_id",
+    "partition",
+    "citation_key",
+    "groundtruth_arxiv_id",
+    "cand_1",
+    "cand_2",
+    "cand_3",
+    "cand_4",
+    "cand_5"
+  ],
+  "predictions_rows": 795725,
+  "partition_query_counts": {
+    "train": 795423,
+    "valid": 248,
+    "test": 54
+  },
+  "known_gt_outside_pool_count": 1,
+  "predictions_sha256": "3d4cec3ea72751a91d69e011e011ece4f5afa9cba74373946b018d7152910cbb",
+  "no_data_change_or_model_tuning": true
+}
