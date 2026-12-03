@@ -90,31 +90,24 @@ def _unique_match(matches: list[str]) -> str | None:
     return None
 
 
-def _match_one_prepared(
+def _match_one_prepared_with_rule(
     bib_clean: dict[str, Any],
     prepared_refs: list[dict[str, Any]],
-) -> str | None:
-    """
-    Matching một BibTeX entry với references của cùng publication.
+) -> tuple[str | None, str]:
+    """Matching một BibTeX entry với references của cùng publication.
 
-    Thứ tự ưu tiên:
-    1. Exact DOI.
-    2. Exact title.
-    3. Fuzzy title + author + year.
-
-    Nếu có nhiều candidate không phân biệt được:
-    trả về None để tránh gán nhãn sai.
+    Trả về ``(ref_arxiv_id | None, rule)`` với rule thuộc
+    {explicit_arxiv_id, exact_doi, exact_title, fuzzy_title, ambiguous, no_match}.
+    Thứ tự ưu tiên: explicit arXiv ID -> exact DOI -> exact title -> fuzzy.
     """
 
     if not prepared_refs:
-        return None
+        return None, "no_match"
 
     doi_bib = bib_clean.get("doi_norm")
     title_bib = bib_clean.get("title_norm") or ""
 
     # Explicit arXiv identifiers in BibTeX metadata are the strongest signal.
-    # Compare them to the normalized ID stored in each candidate reference's
-    # metadata before relying on title/author heuristics.
     bib_arxiv_ids = set(bib_clean.get("cited_arxiv_ids_norm") or [])
     if bib_arxiv_ids:
         id_matches = [
@@ -123,122 +116,128 @@ def _match_one_prepared(
             if (ref_id := _get_ref_id(ref_clean)) and ref_id in bib_arxiv_ids
         ]
         if id_matches:
-            return _unique_match(id_matches)
+            matched = _unique_match(id_matches)
+            return matched, ("explicit_arxiv_id" if matched else "ambiguous")
 
-    # --------------------------------------------------------
     # Rule 1: Exact DOI
-    # --------------------------------------------------------
-
     doi_matches = []
-
     if doi_bib:
         for ref_clean in prepared_refs:
             ref_id = _get_ref_id(ref_clean)
-
             if not ref_id:
                 continue
-
             doi_ref = ref_clean.get("doi_norm")
-
             if doi_ref and doi_bib == doi_ref:
                 doi_matches.append(ref_id)
-
     if doi_matches:
-        return _unique_match(doi_matches)
+        matched = _unique_match(doi_matches)
+        return matched, ("exact_doi" if matched else "ambiguous")
 
-    # --------------------------------------------------------
     # Rule 2: Exact title
-    # --------------------------------------------------------
-
     title_matches = []
-
     if len(title_bib) >= 8:
         for ref_clean in prepared_refs:
             ref_id = _get_ref_id(ref_clean)
-
             if not ref_id:
                 continue
-
             title_ref = ref_clean.get("title_norm") or ""
-
             if title_bib == title_ref:
                 title_matches.append(ref_id)
-
     if title_matches:
-        return _unique_match(title_matches)
+        matched = _unique_match(title_matches)
+        return matched, ("exact_title" if matched else "ambiguous")
 
-    # --------------------------------------------------------
     # Rule 3: Fuzzy matching
-    # --------------------------------------------------------
-
-    # Mỗi reference ID chỉ giữ một điểm số tốt nhất.
     scores_by_ref: dict[str, float] = {}
-
     for ref_clean in prepared_refs:
         ref_id = _get_ref_id(ref_clean)
-
         if not ref_id:
             continue
-
         try:
             t_sim = float(title_similarity(bib_clean, ref_clean))
             a_sim = float(author_overlap(bib_clean, ref_clean))
         except (TypeError, ValueError):
             continue
-
         y_diff = _get_year_difference(bib_clean, ref_clean)
-
-        # Điều kiện năm:
-        # - y_diff < 0: thiếu dữ liệu năm.
-        # - y_diff <= 1: chênh lệch không quá một năm.
         is_year_ok = y_diff < 0 or y_diff <= 1.0
-
-        # Phải có tác giả trùng hoặc title cực kỳ giống.
         is_author_ok = a_sim > 0.0 or t_sim >= 0.95
-
-        if (
-            t_sim >= 0.88
-            and is_author_ok
-            and is_year_ok
-        ):
-            year_score = (
-                0.1 if 0 <= y_diff <= 1.0 else 0.0
-            )
-
-            composite_score = (
-                t_sim * 0.7
-                + a_sim * 0.2
-                + year_score
-            )
-
-            scores_by_ref[ref_id] = max(
-                scores_by_ref.get(ref_id, float("-inf")),
-                composite_score,
-            )
+        if t_sim >= 0.88 and is_author_ok and is_year_ok:
+            year_score = 0.1 if 0 <= y_diff <= 1.0 else 0.0
+            composite_score = t_sim * 0.7 + a_sim * 0.2 + year_score
+            scores_by_ref[ref_id] = max(scores_by_ref.get(ref_id, float("-inf")), composite_score)
 
     if not scores_by_ref:
-        return None
+        return None, "no_match"
 
-    ranked = sorted(
-        scores_by_ref.items(),
-        key=lambda item: item[1],
-        reverse=True,
-    )
-
+    ranked = sorted(scores_by_ref.items(), key=lambda item: item[1], reverse=True)
     best_ref_id, best_score = ranked[0]
-
-    # Nếu candidate thứ hai quá sát candidate tốt nhất,
-    # không tự động chọn để tránh false positive.
     if len(ranked) > 1:
         second_ref_id, second_score = ranked[1]
+        if best_ref_id != second_ref_id and best_score - second_score < 0.05:
+            return None, "ambiguous"
+    return best_ref_id, "fuzzy_title"
 
-        if (
-            best_ref_id != second_ref_id
-            and best_score - second_score < 0.05
-        ):
-            return None
 
-    return best_ref_id
+def _match_one_prepared(
+    bib_clean: dict[str, Any],
+    prepared_refs: list[dict[str, Any]],
+) -> str | None:
+    """Backward-compatible: chỉ trả ref_arxiv_id (bỏ rule)."""
+    ref_id, _ = _match_one_prepared_with_rule(bib_clean, prepared_refs)
+    return ref_id
+
+
+def match_rule_one(
+    bib_entry: dict[str, Any],
+    references: list[dict[str, Any]],
+) -> tuple[str | None, str]:
+    """Trả ``(ref_arxiv_id, rule)`` cho một entry (thống kê rule)."""
+    if not references:
+        return None, "no_match"
+    bib_clean = prepare_bibtex_record(bib_entry)
+    prepared_refs = [prepare_reference_record(ref) for ref in references]
+    return _match_one_prepared_with_rule(bib_clean, prepared_refs)
+
+
+def count_match_rules(
+    tables_dir: Path,
+    arxiv_ids: set[str] | None = None,
+) -> dict[str, int]:
+    """Đếm số entry theo từng luật matching trên bibtex.json/references.json.
+
+    Read-only: không sửa nhãn hay ghi file.
+    """
+    from collections import Counter
+
+    all_bib = read_json(Path(tables_dir) / "bibtex.json")
+    all_refs = read_json(Path(tables_dir) / "references.json")
+    try:
+        from src.m3_matching.references_io import enrich_from_tables_dir
+
+        all_refs = enrich_from_tables_dir(all_refs, Path(tables_dir))
+    except Exception:
+        pass
+
+    bibs_by_paper: dict[str, list[dict[str, Any]]] = {}
+    for bib in all_bib:
+        pid = str(bib.get("arxiv_id") or "").strip()
+        if pid:
+            bibs_by_paper.setdefault(pid, []).append(bib)
+    refs_by_paper: dict[str, list[dict[str, Any]]] = {}
+    for ref in all_refs:
+        pid = str(ref.get("arxiv_id") or "").strip()
+        if pid:
+            refs_by_paper.setdefault(pid, []).append(ref)
+
+    counts: Counter = Counter()
+    for pid, bibs in bibs_by_paper.items():
+        if arxiv_ids is not None and pid not in arxiv_ids:
+            continue
+        prepared_refs = [prepare_reference_record(ref) for ref in refs_by_paper.get(pid, [])]
+        for bib in bibs:
+            _, rule = _match_one_prepared_with_rule(prepare_bibtex_record(bib), prepared_refs)
+            counts[rule] += 1
+    return dict(counts)
 
 
 def auto_match_one(
@@ -806,8 +805,10 @@ def validate_label_quota(
 
     Manual:
         - >= 5 * k publications.
-        - Mỗi publication >= 20 labeled entries.
-        - Tổng >= 100 * k entries.
+        - Mỗi publication >= 20 cặp match (label_status=match).
+        - Tổng >= 100 * k cặp match.
+        ``no_match``/``confirmed_no_match``/``unknown`` không phải nhãn nên
+        không được tính vào quota (vẫn giữ trong labels/pairs làm negative).
 
     Automatic:
         - >= 10% publications ngoài manual pool.
@@ -839,20 +840,30 @@ def validate_label_quota(
     # Separate manual and automatic pools.
     # --------------------------------------------------------
 
+    # Quota manual chỉ đếm CẶP MATCH (nhãn = cặp entry-reference match được).
+    # no_match/confirmed_no_match/unknown KHÔNG phải nhãn nên không tính.
     manual_papers: dict[str, int] = {}
+    manual_ids: set[str] = set()
     auto_papers: dict[str, int] = {}
+    matched_statuses = {"match", "confirmed_match"}
 
     for arxiv_id, rows in labels.items():
         source = rows[0].get("source")
 
         if source == "manual":
-            confirmed = sum(
+            manual_ids.add(arxiv_id)
+            matched = sum(
                 1 for row in rows
-                if str(row.get("label_status") or ("confirmed_match" if row.get("groundtruth_arxiv_id") else "unresolved")).lower()
-                in {"match", "no_match", "confirmed_match", "confirmed_no_match"}
+                if (
+                    str(row.get("label_status") or "").strip().lower()
+                    in matched_statuses
+                ) or (
+                    not str(row.get("label_status") or "").strip()
+                    and str(row.get("groundtruth_arxiv_id") or "").strip()
+                )
             )
-            if confirmed:
-                manual_papers[arxiv_id] = confirmed
+            if matched:
+                manual_papers[arxiv_id] = matched
 
         elif source == "auto":
             auto_papers[arxiv_id] = len(rows)
@@ -861,7 +872,7 @@ def validate_label_quota(
     # Check pool overlap.
     # --------------------------------------------------------
 
-    overlap = set(manual_papers) & set(auto_papers)
+    overlap = manual_ids & set(auto_papers)
 
     if overlap:
         raise ValueError(
@@ -890,7 +901,7 @@ def validate_label_quota(
     for arxiv_id, count in manual_papers.items():
         if count < MIN_LABELED_ENTRIES_PER_MANUAL_PAPER:
             raise ValueError(
-                f"Manual publication {arxiv_id} có {count} entries, "
+                f"Manual publication {arxiv_id} có {count} cặp match, "
                 f"yêu cầu ít nhất "
                 f"{MIN_LABELED_ENTRIES_PER_MANUAL_PAPER}."
             )
@@ -907,7 +918,7 @@ def validate_label_quota(
 
     if total_manual_entries < min_manual_entries_required:
         raise ValueError(
-            f"Tổng manual entries: {total_manual_entries} "
+            f"Tổng manual cặp match: {total_manual_entries} "
             f"< {min_manual_entries_required} (k={k})."
         )
 
@@ -984,7 +995,7 @@ def validate_label_quota(
     print(f"Group size (k):             {k}")
     print(f"Total publications:         {n_publications_total}")
     print(f"Manual publications:        {n_manual}")
-    print(f"Manual entries:             {total_manual_entries}")
+    print(f"Manual matched pairs:       {total_manual_entries}")
     print(f"Automatic publications:     {n_auto}")
     print(f"Remaining publications:     {remaining_pool}")
     print(f"Required automatic:         {required_auto}")

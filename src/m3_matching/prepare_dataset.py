@@ -352,12 +352,17 @@ def run_preparation_pipeline(
     LOG.info("Tìm thấy %d bài báo gán nhãn thủ công (Manual): %s", len(manual_papers), manual_papers)
 
     # 3. Tự động gán nhãn cho các bài chưa có nhãn (mọi entry của paper được chọn).
-    #    Ưu tiên paper ít cặp (bib × ref arXiv) trước để chạy nhanh và tránh phình Parquet.
+    #    Ưu tiên paper nhiều cặp (bib × ref arXiv) trước — Q&A #8.2: bài match
+    #    tự động được nhiều nhất. Khi bị giới hạn max_auto, thứ tự này quyết định
+    #    bài nào được chọn, nên không được xếp ít cặp trước.
     auto_candidates = [
         pid for pid in available_papers
         if pid not in labels and bibs_by_paper.get(pid) and n_arxiv_refs(pid) > 0
     ]
-    auto_candidates.sort(key=lambda pid: len(bibs_by_paper[pid]) * n_arxiv_refs(pid))
+    auto_candidates.sort(
+        key=lambda pid: len(bibs_by_paper[pid]) * n_arxiv_refs(pid),
+        reverse=True,
+    )
 
     existing_auto = sum(
         1 for entries in labels.values()
@@ -413,10 +418,7 @@ def run_preparation_pipeline(
     # Default to the legacy folder; review runs can select a new snapshot path.
     my_m3_dir = tables_dir.parent
     prepared_dataset_dir = Path(prepared_dataset_dir) if prepared_dataset_dir else my_m3_dir / "prepared_dataset"
-    if prepared_dataset_dir.exists() and any(prepared_dataset_dir.iterdir()):
-        raise FileExistsError(
-            f"Prepared dataset output directory is not empty; refusing to overwrite: {prepared_dataset_dir}"
-        )
+    # Ghi đè snapshot cũ (giống code thường); các file output sẽ được thay thế.
     prepared_dataset_dir.mkdir(parents=True, exist_ok=True)
     
     datasets = generate_training_dataset(
@@ -426,6 +428,38 @@ def run_preparation_pipeline(
         reference_records=all_refs,
         output_dir=prepared_dataset_dir,
         element_records=element_records,
+    )
+
+    # 6b. Xuất RIÊNG các entry "unknown" (chưa xác định reference) cho phương
+    #     pháp khác dùng sau. KHÔNG trộn vào train/valid/test_pairs.parquet.
+    unknown_columns = [
+        "arxiv_id", "partition", "citation_key",
+        "groundtruth_arxiv_id", "source", "review_status",
+    ]
+    unknown_rows: list[dict[str, Any]] = []
+    for pid, rows in labels.items():
+        for row in rows:
+            status = str(
+                row.get("label_status") or row.get("review_status") or ""
+            ).strip().lower()
+            has_gt = bool(str(row.get("groundtruth_arxiv_id") or "").strip())
+            if status == "unknown" or (not status and not has_gt):
+                unknown_rows.append({
+                    "arxiv_id": pid,
+                    "partition": partition_map.get(pid, "unassigned"),
+                    "citation_key": row.get("citation_key"),
+                    "groundtruth_arxiv_id": None,
+                    "source": row.get("source"),
+                    "review_status": "unknown",
+                })
+    import pandas as pd
+    pd.DataFrame(unknown_rows, columns=unknown_columns).to_parquet(
+        prepared_dataset_dir / "unknown.parquet", index=False
+    )
+    LOG.info(
+        "Đã xuất riêng %d entry unknown -> %s",
+        len(unknown_rows),
+        prepared_dataset_dir / "unknown.parquet",
     )
 
     # Auditable query and candidate-coverage counts for this snapshot.
@@ -515,6 +549,7 @@ def run_preparation_pipeline(
         "publications_missing_bibtex_or_arxiv_references": len(orphan_labels),
         "orphan_label_queries_excluded": orphan_query_count,
         "queries_omitted_from_pairs": query_totals["queries_without_pairs"] + orphan_query_count,
+        "unknown_label_entries": len(unknown_rows),
     }
     report_path = prepared_dataset_dir / "dataset_report.json"
     write_json(report_path, report)
@@ -549,6 +584,7 @@ def run_preparation_pipeline(
             str(prepared_dataset_dir / "valid_pairs.parquet"),
             str(prepared_dataset_dir / "test_pairs.parquet"),
             str(prepared_dataset_dir / "dataset_pairs.parquet"),
+            str(prepared_dataset_dir / "unknown.parquet"),
             str(report_path),
         ],
         "feature_names": feature_names(),

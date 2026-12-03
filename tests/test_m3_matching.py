@@ -33,7 +33,9 @@ from src.m3_matching.features import (
 from src.m3_matching.labelling import (
     auto_match_one,
     auto_label_publication,
+    count_match_rules,
     load_labels,
+    match_rule_one,
     save_labels,
     validate_label_quota,
 )
@@ -259,6 +261,60 @@ def test_validate_label_quota():
         validate_label_quota(bad_labels, n_publications_total=20, k=1)
 
 
+def test_validate_label_quota_counts_matches_not_no_match():
+    # Mỗi bài 12 match + 8 no_match = 20 entry "đã kiểm tra" nhưng chỉ 12 match.
+    labels = {}
+    for i in range(1, 6):
+        rows = [
+            {"citation_key": f"m{j}", "groundtruth_arxiv_id": f"ref{j}", "label_status": "match", "source": "manual"}
+            for j in range(12)
+        ]
+        rows += [
+            {"citation_key": f"n{j}", "groundtruth_arxiv_id": None, "label_status": "no_match", "source": "manual"}
+            for j in range(8)
+        ]
+        labels[f"manual_p{i}"] = rows
+    for i in range(1, 3):
+        labels[f"auto_p{i}"] = [
+            {"citation_key": f"ak{j}", "groundtruth_arxiv_id": f"aref{j}", "label_status": "match", "source": "auto"}
+            for j in range(10)
+        ]
+    with pytest.raises(ValueError, match="cặp match"):
+        validate_label_quota(labels, n_publications_total=20, k=1)
+
+
+def test_match_rule_names_and_counts(tmp_path):
+    refs = [
+        {
+            "arxiv_id": "paper.1",
+            "ref_arxiv_id": "ref.1",
+            "ref_title": "A sufficiently long title",
+            "doi": "10.1234/abc",
+            "ref_authors": ["Smith, John"],
+            "ref_submission_date": "2020-01-01",
+        }
+    ]
+
+    assert match_rule_one(
+        {"citation_key": "k1", "doi": "10.1234/abc", "title": "Whatever"}, refs
+    ) == ("ref.1", "exact_doi")
+    assert match_rule_one(
+        {"citation_key": "k2", "title": "A sufficiently long title"}, refs
+    ) == ("ref.1", "exact_title")
+    assert match_rule_one(
+        {"citation_key": "k3", "title": "Completely unrelated words here"}, refs
+    )[0] is None
+
+    write_json(tmp_path / "bibtex.json", [
+        {"arxiv_id": "paper.1", "citation_key": "k1", "doi": "10.1234/abc", "title": "Whatever"},
+        {"arxiv_id": "paper.1", "citation_key": "k2", "title": "A sufficiently long title"},
+    ])
+    write_json(tmp_path / "references.json", refs)
+    counts = count_match_rules(tmp_path)
+    assert counts.get("exact_doi") == 1
+    assert counts.get("exact_title") == 1
+
+
 # ---------------------------------------------------------------------------
 # 4. Test Đặc trưng (features.py)
 # ---------------------------------------------------------------------------
@@ -392,7 +448,8 @@ def _write_pipeline_fixture(tmp_path):
     manual_labels = {}
     for i in range(1, 6):
         pid = f"man.{i:03d}"
-        keys = [f"k{j}" for j in range(20)]
+        # man.001 cần >=20 cặp match nên thêm 2 entry no_match (không tính quota).
+        keys = [f"k{j}" for j in range(22 if i == 1 else 20)]
         for key in keys:
             bib_rows.append({
                 "arxiv_id": pid, "citation_key": key, "title": f"Title {key}",
@@ -406,7 +463,7 @@ def _write_pipeline_fixture(tmp_path):
             })
         rows = []
         for j, key in enumerate(keys):
-            if i == 1 and j < 2:
+            if i == 1 and j >= 20:
                 rows.append({"citation_key": key, "groundtruth_arxiv_id": None, "label_status": "no_match", "source": "manual"})
             elif i == 2 and j == 0:
                 rows.append({"citation_key": key, "groundtruth_arxiv_id": "ref.outside", "label_status": "match", "source": "manual"})
@@ -466,18 +523,18 @@ def test_pipeline_query_stats_match_parquet(tmp_path):
     )
     report = summary["audit"]
     assert report["query_totals"] == {
-        "total": 120,
-        "match": 107,
+        "total": 122,
+        "match": 109,
         "no_match": 2,
         "auto_no_match": 10,
         "unknown": 0,
         "gt_outside_candidate_pool": 1,
-        "queries_with_pairs": 120,
+        "queries_with_pairs": 122,
         "queries_without_pairs": 0,
     }
-    assert report["evaluation_scope"]["candidate_coverage"] == pytest.approx(107 / 108)
-    assert report["evaluation_scope"]["mrr_at_5_evaluated_denominator"] == 107
-    assert report["evaluation_scope"]["mrr_at_5_strict_denominator"] == 120
+    assert report["evaluation_scope"]["candidate_coverage"] == pytest.approx(109 / 110)
+    assert report["evaluation_scope"]["mrr_at_5_evaluated_denominator"] == 109
+    assert report["evaluation_scope"]["mrr_at_5_strict_denominator"] == 122
     assert report["automatic_no_match_queries"] == 10
     assert report["automatic_queries_unresolved"] == 0
     assert report["automatic_labeling_complete"] is True
@@ -485,8 +542,8 @@ def test_pipeline_query_stats_match_parquet(tmp_path):
 
     frame = pd.read_parquet(out_dir / "dataset_pairs.parquet")
     pair_keys = set(zip(frame["arxiv_id"], frame["citation_key"]))
-    assert len(pair_keys) == report["queries_with_candidate_pairs"] == 120
-    assert int(frame["label"].sum()) == 107
+    assert len(pair_keys) == report["queries_with_candidate_pairs"] == 122
+    assert int(frame["label"].sum()) == 109
 
     # Automatic abstentions become auditable all-zero heuristic labels.
     auto_no_match_keys = {(f"auto.{i:03d}", f"ak{j}") for i in (1, 2) for j in range(5, 10)}
@@ -497,7 +554,7 @@ def test_pipeline_query_stats_match_parquet(tmp_path):
     assert len(auto_negatives) == 30 and (auto_negatives["label"] == 0).all()
 
     # no_match và GT ngoài pool đều là hàng toàn 0, giữ GT thật.
-    no_match = frame[(frame["arxiv_id"] == "man.001") & frame["citation_key"].isin(["k0", "k1"])]
+    no_match = frame[(frame["arxiv_id"] == "man.001") & frame["citation_key"].isin(["k20", "k21"])]
     assert len(no_match) == 6 and (no_match["label"] == 0).all()
     outside = frame[(frame["arxiv_id"] == "man.002") & (frame["citation_key"] == "k0")]
     assert len(outside) == 3 and (outside["label"] == 0).all()
@@ -505,8 +562,8 @@ def test_pipeline_query_stats_match_parquet(tmp_path):
 
     # Thống kê theo split cộng lại phải khớp tổng.
     by_partition = report["query_stats_by_partition"]
-    assert sum(v["total"] for v in by_partition.values()) == 120
-    assert sum(v["queries_with_pairs"] for v in by_partition.values()) == 120
+    assert sum(v["total"] for v in by_partition.values()) == 122
+    assert sum(v["queries_with_pairs"] for v in by_partition.values()) == 122
 
 
 def test_manual_import_preserves_unknown_and_no_match(tmp_path):

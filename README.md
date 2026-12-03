@@ -1,61 +1,10 @@
-<<<<<<< HEAD
-# arXiv Project — HCMUS Intro-DS
-
-Project xử lý dữ liệu bài báo arXiv qua ba milestone: thu thập dữ liệu (M1), chuẩn hóa LaTeX và tài liệu tham khảo (M2), sau đó chuẩn bị dữ liệu matching (M3). Yêu cầu môn học được mô tả trong [lab book](https://hcmus-cs-ta.github.io/lab-book/intro-ds/statement/).
-
-| Phần | Công việc | Hướng dẫn |
-| --- | --- | --- |
-| M1 | Thu thập metadata, source LaTeX và references từ Semantic Scholar | [README M1](src/m1_crawling/README.md) · [tài liệu bổ sung](docs/m1/README.md) |
-| M2 | Đọc source M1, chuẩn hóa nội dung, cấu trúc và bibliography | [README M2](src/m2_parsing/README.md) |
-| M3 | Làm sạch, gán nhãn, tạo đặc trưng và dữ liệu cho matching | [README M3](src/m3_matching/README.md) · [hướng dẫn matching](src/m3_matching/MATCHING_M3.md) |
-
-Notebook được chia theo milestone trong [notebooks/](notebooks/README.md). Các module Python nằm trong `src/`, kiểm thử trong `tests/`, cấu hình và schema dùng chung trong `src/common/`.
-
-## Cài đặt
-
-Python 3.10 trở lên. Từ thư mục gốc project:
-
-```bash
-python -m venv .venv
-# Windows PowerShell: .venv\Scripts\Activate.ps1
-# macOS/Linux: source .venv/bin/activate
-python -m pip install -r src/requirements.txt
-```
-
-Nếu chỉ chạy M2, có thể cài `python -m pip install -r src/m2_parsing/requirements.txt`. Key Semantic Scholar có thể đặt trong biến môi trường `S2_API_KEY` khi chạy M1. Không đưa key, `assigned_ids.txt` hay dữ liệu chạy vào Git.
-
-## Cách chạy
-
-**M1:** xem [hướng dẫn M1](src/m1_crawling/README.md) và [notebook M1](notebooks/m1/M1.ipynb). Các notebook khác cho crawler và Semantic Scholar được liệt kê trong mục lục notebook. Với danh sách ID cục bộ, CLI nhận file UTF-8 có một arXiv ID mỗi dòng:
-
-```bash
-python -m src.m1_crawling.run_m1 --ids assigned_ids.txt
-```
-
-**M2:** [notebook M2](notebooks/m2/M2.ipynb) tự tải code M2 từ GitHub vào Colab. Đổi `RANGES` rồi chạy các cell; tài khoản Google cần có quyền đọc checkpoint M1 của các range đã chọn. Bài hoặc phiên bản không có LaTeX được ghi nhận là empty và bỏ qua phần chuẩn hóa. Xem [README M2](src/m2_parsing/README.md) để chạy local, tiếp tục batch và đọc kết quả. Code hiện tại dùng pipeline revision 14; kết quả Rev13/FIX143 cũ được lưu riêng.
-
-**M3:** notebook [M3_matching.ipynb](notebooks/m3/M3_matching.ipynb) và [hướng dẫn matching](src/m3_matching/MATCHING_M3.md) mô tả các bước làm sạch, gán nhãn, tạo đặc trưng và bộ dữ liệu. Các bước model, đánh giá và xuất dữ liệu vẫn còn phần chưa triển khai; `run_m3.py` chưa phải CLI hoàn chỉnh.
-
-## Dữ liệu và đầu ra
-
-M1 sử dụng working corpus và checkpoint theo batch. M2 tạo `elements.jsonl`, `hierarchy.jsonl`, `bibtex.jsonl` và `metrics_m2.json`; khi chạy qua notebook, mỗi range có ZIP bảng và các báo cáo kiểm tra riêng. M3 sử dụng dữ liệu M1/M2 cùng nhãn manual và automatic. Xem hướng dẫn từng milestone để biết layout cụ thể.
-
-`data/` là thư mục dữ liệu local và được Git bỏ qua. Không commit checkpoint, kết quả chạy hoặc thông tin đăng nhập vào repo.
-
-## Kiểm thử
-
-```bash
-python -m pip install pytest
-python -m pytest -q tests
-```
-
-Có thể chạy riêng kiểm thử M2 bằng `python -m pytest -q tests/test_m2_*.py` trên shell hỗ trợ mở rộng wildcard, hoặc chọn các file kiểm thử cụ thể. Kiểm thử không thay thế việc rà soát kết quả khi chạy trên dữ liệu thật.
-=======
 # arXiv Project — BibTeX–Reference Matching
 
 Dự án Intro to Data Science gồm ba milestone: thu thập tài liệu arXiv và
 references (M1), phân tích LaTeX/BibTeX (M2), rồi ghép từng BibTeX entry với
-reference có arXiv ID trong cùng publication (M3).
+reference có arXiv ID trong cùng publication (M3). Chia sẻ theo milestone và
+pipeline dùng chung; riêng dữ liệu nộp cuối cùng được trích theo dải ID của
+từng thành viên.
 
 [Statement M3 chính thức](https://hcmus-cs-ta.github.io/lab-book/intro-ds/statement/matching/)
 quy định Top-5, MRR@5 và sáu bảng Parquet của dataset cuối cùng.
@@ -66,7 +15,7 @@ quy định Top-5, MRR@5 và sáu bảng Parquet của dataset cuối cùng.
 | --- | --- | --- |
 | M1 | `src/m1_crawling/`: metadata, mọi version `.tex/.bib`, references Semantic Scholar | [README M1](src/m1_crawling/README.md) |
 | M2 | `src/m2_parsing/`: đường biên dịch, hierarchy, cleanup, BibTeX và dedup | [README M2](src/m2_parsing/README.md) |
-| M3 | `src/m3_matching/`: dữ liệu cặp, huấn luyện, đánh giá và Top-5 | [README M3](src/m3_matching/README.md) |
+| M3 | `src/m3_matching/`: dữ liệu cặp, huấn luyện, đánh giá và Top-5 | [README M3](src/m3_matching/README.md) · [hướng dẫn matching](src/m3_matching/MATCHING_M3.md) |
 | Utils / schema | `src/common/`: ID, I/O, schema phẳng và đo tài nguyên | [README chung](src/common/README.md) |
 | Hugging Face | Thành viên xuất bản tích hợp năm bảng M1/M2 với `predictions` của ML | [Checklist + dataset card](docs/huggingface/README.md) |
 
@@ -85,6 +34,21 @@ luyện trên Train và đánh giá trên Validation/Test. B1/B2 là baselines k
 cần huấn luyện. [Runner M3 Machine Learning & Evaluation](run_m3_ml.ps1) vận hành phần ML
 từ Prepare theo split đã khóa đến đánh giá và xuất predictions bằng LR13.
 
+## Cài đặt
+
+Python 3.10 trở lên. Từ thư mục gốc project:
+
+```bash
+python -m venv .venv
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+# macOS/Linux: source .venv/bin/activate
+python -m pip install -r src/requirements.txt
+```
+
+Nếu chỉ chạy M2, có thể cài `python -m pip install -r src/m2_parsing/requirements.txt`.
+Key Semantic Scholar có thể đặt trong biến môi trường `S2_API_KEY` khi chạy M1.
+Không đưa key, `assigned_ids.txt` hay dữ liệu chạy vào Git.
+
 ## Môi trường
 
 Code ML dùng Python **3.11+**; môi trường kiểm thử ngày 30/11/2026 là
@@ -93,7 +57,6 @@ Code ML dùng Python **3.11+**; môi trường kiểm thử ngày 30/11/2026 là
 mọi run lịch sử đều được huấn luyện với cùng toàn bộ phiên bản đó.
 
 ```powershell
-cd C:\1_HDD\IntroDS_M3\arXir_project_ML
 py -3.13 -m venv .venv
 # Chỉ ML/evaluation từ pair datasets có sẵn:
 .\.venv\Scripts\python.exe -m pip install -r requirements-m3-ml.txt
@@ -134,11 +97,28 @@ Link nguồn, kích thước và SHA256 nằm trong
 Các đường dẫn Windows trong manifest là lịch sử của máy chạy; trên máy khác
 đặt file cùng nội dung vào cấu trúc trên. Không sửa hash để chấp nhận file khác.
 
+### Phân tích dữ liệu M3 (README/poster)
+
+Notebook [`notebooks/m3/M3_matching.ipynb`](notebooks/m3/M3_matching.ipynb) sinh các biểu đồ
+phân tích vào `prepared_dataset/`: `label_balance.png`, `manual_match_per_paper.png`,
+`auto_rule_counts.png`, `poster_feature_distribution_all14.png`, `feature_correlation.png`,
+`missing_metadata.png`, `global5_label_balance.png`. Quota manual tính theo **cặp match**
+(≥5 paper, mỗi paper ≥20; `no_match`/`unknown` không tính). `unknown.parquet` tách riêng entry
+chưa xác định reference (không vào train/valid/test); `dataset_report.json` giữ số liệu kiểm toán.
+Chi tiết: [hướng dẫn matching](src/m3_matching/MATCHING_M3.md).
+
 ## Chạy thực tế theo thứ tự
 
 1. Thành viên M1 chạy workflow arXiv/S2 trong README M1, bàn giao source và bảng
-   metadata. `run_arxiv_only --help` là CLI crawler thực có; không đồng nhất
+   metadata. Với danh sách ID cục bộ, CLI nhận file UTF-8 có một arXiv ID mỗi dòng:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m src.m1_crawling.run_m1 --ids assigned_ids.txt
+   ```
+
+   `run_arxiv_only --help` là CLI crawler thực có; không đồng nhất
    crawler arXiv với việc đã chạy cả Semantic Scholar.
+
 2. Thành viên M2 đặt checkpoint/tables đúng cấu trúc và dùng CLI thật:
 
    ```powershell
@@ -146,8 +126,14 @@ Các đường dẫn Windows trong manifest là lịch sử của máy chạy; t
    .\.venv\Scripts\python.exe -m src.m2_parsing.run_m2 --ranges all --workers 2 --resume --require-references
    ```
 
+   Hoặc dùng [notebook M2](notebooks/m2/M2.ipynb): notebook tự tải code M2 từ
+   GitHub vào Colab. Đổi `RANGES` rồi chạy các cell; tài khoản Google cần có
+   quyền đọc checkpoint M1 của các range đã chọn. Bài hoặc phiên bản không có
+   LaTeX được ghi nhận là empty và bỏ qua phần chuẩn hóa.
+
 3. Thành viên M3 dữ liệu chuẩn bị nhãn/14 features theo tài liệu của họ;
    ML tiếp nhận năm pair datasets đã khóa, giữ nguyên GT và pool.
+
 4. Kiểm tra nguồn, rồi chạy từng phase ML với **một RunId mới**:
 
    ```powershell
@@ -200,7 +186,15 @@ manual/auto holdout theo số thành viên `k`; split này giữ 1 manual +
 1 auto mỗi holdout, tương ứng `k=1`. Nhóm phải xác nhận phạm vi chấm `k` trước
 nộp, không tự đổi split đã khóa trong đợt chuẩn hóa này.
 
-## Kiểm thử và bàn giao
+## Kiểm thử
+
+```powershell
+python -m pip install pytest
+python -m pytest -q tests
+```
+
+Có thể chạy riêng M2 bằng `python -m pytest -q tests/test_m2_*.py` trên shell
+hỗ trợ mở rộng wildcard, hoặc chọn các file kiểm thử cụ thể. Riêng phần ML:
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m pytest tests/test_m3_ml_metrics.py tests/test_m3_ml_contract.py -q -p no:cacheprovider
@@ -212,6 +206,8 @@ schema; không fit model đầy đủ hoặc tính lại Test thật. `check` ki
 SHA256 **trước khi Prepare tạo output**. Byte CSV split được bảo toàn qua Git
 bằng `.gitattributes`, kể cả trên Linux.
 
+## Bàn giao
+
 Đầu ra bàn giao chính là `submission/m3_ml/predictions.parquet`, cùng evidence
 đã khóa. Outputs tại `outputs/m3_ml/<RunId>/` chỉ dành cho tái lập; không thay
 thế bộ kết quả chính thức. Schema và cách tái lập được trình bày trong README
@@ -221,4 +217,3 @@ phối hợp Hugging Face. Nhánh này **chưa merge vào main**, chưa tuyên b
 đã publish. Thử nghiệm nghiên cứu được lưu ZIP ngoài repository;
 [provenance](submission/m3_ml/provenance.json) công khai việc Test đã từng được
 xem. Bộ bàn giao hiện tại nằm trong `submission/m3_ml/`, không gồm các ZIP cũ.
->>>>>>> c8a19da6f920887b975dec79c52fea0f0aed55a9

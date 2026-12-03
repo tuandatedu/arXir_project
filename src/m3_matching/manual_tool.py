@@ -789,6 +789,8 @@ def summarize_team_labels(
     summary = {
         "n_manual_papers": 0,
         "n_manual_entries": 0,
+        "n_manual_checked_entries": 0,
+        "n_manual_unknown_entries": 0,
         "manual_details": {},
         "n_auto_papers": 0,
         "n_auto_entries": 0,
@@ -796,28 +798,53 @@ def summarize_team_labels(
         "k": k,
     }
 
+    matched_statuses = {"match", "confirmed_match"}
+    checked_statuses = matched_statuses | {"no_match", "confirmed_no_match"}
+
+    def _status(entry: dict[str, Any]) -> str:
+        return str(entry.get("label_status") or "").strip().lower()
+
+    def _has_gt(entry: dict[str, Any]) -> bool:
+        return bool(str(entry.get("groundtruth_arxiv_id") or "").strip())
+
     for pid, entries in labels.items():
 
-        manual_count = sum(
-            1
-            for entry in entries
+        manual_entries = [
+            entry for entry in entries
             if entry.get("source") == "manual"
-        )
-
-        auto_count = sum(
-            1
-            for entry in entries
+        ]
+        auto_entries = [
+            entry for entry in entries
             if entry.get("source") == "auto"
+        ]
+
+        # "nhãn" = cặp match (GT non-null); no_match/unknown không phải nhãn.
+        matched = sum(
+            1
+            for entry in manual_entries
+            if _status(entry) in matched_statuses
+            or (not _status(entry) and _has_gt(entry))
         )
+        checked = sum(
+            1
+            for entry in manual_entries
+            if _status(entry) in checked_statuses
+            or (not _status(entry) and _has_gt(entry))
+        )
+        unknown = len(manual_entries) - checked
 
-        if manual_count:
+        if manual_entries:
             summary["n_manual_papers"] += 1
-            summary["n_manual_entries"] += manual_count
-            summary["manual_details"][pid] = manual_count
+        if matched:
+            summary["manual_details"][pid] = matched
 
-        if auto_count:
+        summary["n_manual_entries"] += matched
+        summary["n_manual_checked_entries"] += checked
+        summary["n_manual_unknown_entries"] += unknown
+
+        if auto_entries:
             summary["n_auto_papers"] += 1
-            summary["n_auto_entries"] += auto_count
+            summary["n_auto_entries"] += len(auto_entries)
 
     try:
         validate_label_quota(

@@ -13,7 +13,7 @@
 | # | Nhiệm vụ | Trạng thái | File chính |
 |---|----------|-----------|-----------|
 | 1 | Làm sạch data (bibtex + references) | ✅ DONE | `cleaning.py` |
-| 2 | Gắn nhãn manual: ≥5 papers × ≥20 entries | ⏳ **MANUAL** | `manual_tool.py` |
+| 2 | Gắn nhãn manual: ≥5 papers × ≥20 cặp match | ⏳ **MANUAL** | `manual_tool.py` |
 | 3 | Gắn nhãn auto: ≥10% papers ngoài manual | ✅ DONE | `labelling.py` |
 | 4 | Tạo 14 đặc trưng phân biệt | ✅ DONE | `features.py` |
 | 5 | Sinh bảng dữ liệu cặp (BibTeX ↔ Reference) | ✅ DONE | `dataset.py` |
@@ -47,9 +47,11 @@ MyDrive/
         │   └── automatic/     # một JSON cho mỗi publication được gán nhãn
         └── prepared_dataset/
             ├── dataset_pairs.parquet
+            ├── unknown.parquet
             ├── train_pairs.parquet
             ├── valid_pairs.parquet
             ├── test_pairs.parquet
+            ├── dataset_report.json
             └── poster_feature_distribution.png
 ```
 
@@ -95,8 +97,9 @@ Chuẩn hóa dữ liệu BibTeX + References để tiền xử lý cho phần so
 - Coverage ≥10% đảm bảo quality (không quá ít refs)
 
 ### Yêu cầu (theo đề bài cho 1 người):
-- ≥5 papers × ≥20 entries/paper = ≥100 tổng
-- Nhóm k người: ≥5k papers, ≥100k entries
+- ≥5 papers, mỗi paper ≥20 **cặp match** (`groundtruth_arxiv_id != null`) = ≥100 cặp match tổng
+- Nhóm k người: ≥5k papers, ≥100k cặp match
+- `no_match`/`unknown` **không tính** vào quota (vẫn giữ trong labels/pairs làm negative)
 
 ### Workflow (3 bước):
 
@@ -210,11 +213,29 @@ Khi train chỉ dùng 14 features + `label`; bỏ các cột định danh/ground
 
 ---
 
+## 7. Phân tích dữ liệu & Biểu đồ (cho README/poster)
+
+Các cell `cell-m3-analysis-*` trong notebook sinh biểu đồ vào `prepared_dataset/` (read-only, không đổi nhãn/pairs/split):
+
+| Biểu đồ | File | Ý nghĩa |
+| --- | --- | --- |
+| Cân bằng nhãn | `label_balance.png` | Positive/negative, phân tích mất cân bằng |
+| Match/paper manual | `manual_match_per_paper.png` | Kiểm tra quota ≥20 cặp match/bài |
+| Rule counts | `auto_rule_counts.png` | Số entry theo luật auto (explicit/doi/title/fuzzy) |
+| Distribution 14 feature | `poster_feature_distribution_all14.png` | Feature phân biệt match vs no-match |
+| Feature correlation | `feature_correlation.png` | Tương quan/đa cộng tuyến giữa feature |
+| Missing metadata | `missing_metadata.png` | Tỷ lệ thiếu title/author/year/DOI |
+| Global5 V2 balance | `global5_label_balance.png` | Positive/negative của 5 range |
+
+`dataset_report.json` giữ số liệu gốc (query counts, candidate coverage, pairs) để kiểm toán.
+
+---
+
 ## Chạy Full Pipeline
 
 ### 1. Chuẩn bị input
 
-Cần 2 bảng tại `data/tables/` (trên Colab là `M3_matching/range_{RANGE_ID}/tables/`):
+Cần 2 bảng tại `data/tables/` (trên Colab là `M3/range_{RANGE_ID}/tables/`):
 - `bibtex.json` ← từ M2 output (mảng JSON)
 - `references.json` ← từ M1 output (mảng JSON)
 
@@ -243,19 +264,28 @@ python -m src.m3_matching.prepare_dataset --k 1 --seed 42
 Ghi vào `prepared_dataset/` (cùng cấp `tables/`, không phải trong `tables/`):
 
 ```
-M3_matching/range_{RANGE_ID}/prepared_dataset/
+M3/range_{RANGE_ID}/prepared_dataset/
 ├── train_pairs.parquet    ← Dữ liệu huấn luyện (~70%)
 ├── valid_pairs.parquet    ← Dữ liệu kiểm tra khi phát triển (~10%)
 ├── test_pairs.parquet     ← Dữ liệu đánh giá MRR@5 (~20%)
 ├── dataset_pairs.parquet  ← Toàn bộ dữ liệu
-└── poster_feature_distribution.png
+├── unknown.parquet        ← Entry chưa xác định reference (tách riêng, dùng sau)
+├── dataset_report.json    ← Báo cáo thống kê/kiểm toán
+├── label_balance.png
+├── manual_match_per_paper.png
+├── auto_rule_counts.png
+├── poster_feature_distribution.png
+├── poster_feature_distribution_all14.png
+├── feature_correlation.png
+├── missing_metadata.png
+└── global5_label_balance.png
 ```
 
 ---
 
 ## Notebook Workflow (từng Cell)
 
-File notebook: `notebooks/m3/M3_matching.ipynb` (24 cells)
+File notebook: `notebooks/m3/M3_matching.ipynb` (32 cells)
 
 | Cell | Nội dung | Input | Output |
 |------|---------|-------|--------|
@@ -320,7 +350,7 @@ print(f"Test Accuracy: {accuracy_score(test_df['label'], y_pred):.4f}")
 | `auto_match_one` | Heuristic: DOI → exact title → fuzzy title + tác giả + năm; chỉ refs **cùng** paper; trả `ref_arxiv_id` hoặc `None` |
 | `auto_label_publication` | Chạy matcher cho **mọi** BibTeX entry của 1 paper |
 | `load_labels` / `save_labels` | Đọc/ghi `labels/manual|automatic/{arxiv_id}.json` |
-| `validate_label_quota` | Raise nếu thiếu 5 papers / 20 entries / 100 tổng / 10% auto |
+| `validate_label_quota` | Raise nếu thiếu 5 papers / 20 cặp match / 100 cặp match tổng / 10% auto |
 
 ### `features.py`
 | Hàm | Chức năng |
@@ -477,7 +507,7 @@ python -m src.m3_matching.prepare_dataset --demo
 
 ## Submission Checklist (cho cả nhóm)
 
-- [ ] ≥5 papers được gắn nhãn manual (mỗi ≥20 entries)
+- [ ] ≥5 papers được gắn nhãn manual (mỗi ≥20 cặp match)
 - [ ] Tổng ≥100 entries manual (hoặc ≥100k per person)
 - [ ] ≥10% papers auto ngoài manual pool
 - [ ] 4 file Parquet được sinh: train/valid/test/dataset
@@ -496,7 +526,7 @@ python -m src.m3_matching.prepare_dataset --demo
 A: Không. Khi có ≥2 papers manual (≥40 entries), chạy pipeline → auto labels → dataset sẵn sàng. Sau đó người khác import, merge labels, chạy lại pipeline.
 
 **Q: Có thể skip gắn nhãn manual mà chỉ dùng auto?**
-A: Không. Đề bài bắt buộc manual ≥5 papers × ≥20 entries. Auto chỉ dùng cho papers ngoài manual pool.
+A: Không. Đề bài bắt buộc manual ≥5 papers × ≥20 cặp match. Auto chỉ dùng cho papers ngoài manual pool.
 
 **Q: Làm sao để reproduce kết quả?**
 A: Dùng `--seed 42` (mặc định). Nếu input bằng nhau → kết quả bằng nhau (100% reproducible).
