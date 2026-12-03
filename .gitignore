@@ -21,3 +21,6 @@ outputs/
 # Official M3 handoff data and trained weights are supplied separately.
 submission/m3_ml/*.parquet
 submission/m3_ml/models/
+
+# Private local M3 archive ZIPs and verification manifests
+/luu_tru/
