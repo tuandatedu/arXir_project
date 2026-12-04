@@ -42,6 +42,8 @@ from src.m3_matching.labelling import (
 from src.m3_matching.manual_tool import export_manual_template, import_manual_csv
 from src.m3_matching.prepare_dataset import run_preparation_pipeline
 from src.m3_matching.split import split_publications
+from src.m3_matching.weak_negative import create_doi_ablation_variant, create_weak_negative_variants
+from src.m3_matching.audit_snapshot import audit_prepared_snapshot
 
 
 # ---------------------------------------------------------------------------
@@ -465,8 +467,6 @@ def _write_pipeline_fixture(tmp_path):
         for j, key in enumerate(keys):
             if i == 1 and j >= 20:
                 rows.append({"citation_key": key, "groundtruth_arxiv_id": None, "label_status": "no_match", "source": "manual"})
-            elif i == 2 and j == 0:
-                rows.append({"citation_key": key, "groundtruth_arxiv_id": "ref.outside", "label_status": "match", "source": "manual"})
             else:
                 rows.append({"citation_key": key, "groundtruth_arxiv_id": "ref.1", "label_status": "match", "source": "manual"})
         manual_labels[pid] = rows
@@ -520,22 +520,26 @@ def test_pipeline_query_stats_match_parquet(tmp_path):
         k=1,
         seed=42,
         prepared_dataset_dir=out_dir,
+        n_publications_total=7,
     )
     report = summary["audit"]
     assert report["query_totals"] == {
         "total": 122,
-        "match": 109,
+        "match": 110,
         "no_match": 2,
         "auto_no_match": 10,
         "unknown": 0,
-        "gt_outside_candidate_pool": 1,
+        "gt_outside_candidate_pool": 0,
         "queries_with_pairs": 122,
         "queries_without_pairs": 0,
     }
-    assert report["evaluation_scope"]["candidate_coverage"] == pytest.approx(109 / 110)
-    assert report["evaluation_scope"]["mrr_at_5_evaluated_denominator"] == 109
+    assert report["evaluation_scope"]["candidate_coverage"] == pytest.approx(1.0)
+    assert report["evaluation_scope"]["mrr_at_5_evaluated_denominator"] == 110
     assert report["evaluation_scope"]["mrr_at_5_strict_denominator"] == 122
     assert report["automatic_no_match_queries"] == 10
+    assert report["weak_negative_queries"] == 10
+    assert report["weak_negative_pairs"] == 30
+    assert report["negative_pairs_total"] == 366 - 110
     assert report["automatic_queries_unresolved"] == 0
     assert report["automatic_labeling_complete"] is True
     assert report["evaluation_scope"]["by_partition"]["test"]["mrr_at_5_strict_denominator"] == report["query_stats_by_partition"]["test"]["total"]
@@ -543,7 +547,7 @@ def test_pipeline_query_stats_match_parquet(tmp_path):
     frame = pd.read_parquet(out_dir / "dataset_pairs.parquet")
     pair_keys = set(zip(frame["arxiv_id"], frame["citation_key"]))
     assert len(pair_keys) == report["queries_with_candidate_pairs"] == 122
-    assert int(frame["label"].sum()) == 109
+    assert int(frame["label"].sum()) == 110
 
     # Automatic abstentions become auditable all-zero heuristic labels.
     auto_no_match_keys = {(f"auto.{i:03d}", f"ak{j}") for i in (1, 2) for j in range(5, 10)}
@@ -553,17 +557,43 @@ def test_pipeline_query_stats_match_parquet(tmp_path):
     ]
     assert len(auto_negatives) == 30 and (auto_negatives["label"] == 0).all()
 
-    # no_match và GT ngoài pool đều là hàng toàn 0, giữ GT thật.
+    # no_match là hàng toàn 0.
     no_match = frame[(frame["arxiv_id"] == "man.001") & frame["citation_key"].isin(["k20", "k21"])]
     assert len(no_match) == 6 and (no_match["label"] == 0).all()
-    outside = frame[(frame["arxiv_id"] == "man.002") & (frame["citation_key"] == "k0")]
-    assert len(outside) == 3 and (outside["label"] == 0).all()
-    assert set(outside["groundtruth_arxiv_id"]) == {"ref.outside"}
+    positive = frame[(frame["arxiv_id"] == "man.002") & (frame["citation_key"] == "k0")]
+    assert len(positive) == 3 and int(positive["label"].sum()) == 1
 
     # Thống kê theo split cộng lại phải khớp tổng.
     by_partition = report["query_stats_by_partition"]
     assert sum(v["total"] for v in by_partition.values()) == 122
     assert sum(v["queries_with_pairs"] for v in by_partition.values()) == 122
+
+
+def test_validate_label_quota_rejects_outside_pool_matches():
+    """20 status match nhưng 1 GT ngoài pool ⇒ chỉ 19 cặp in-pool, phải fail."""
+    labels = {}
+    for i in range(5):
+        pid = f"paper.{i}"
+        rows = [
+            {
+                "citation_key": f"k{j}",
+                "groundtruth_arxiv_id": "ref.ok",
+                "label_status": "match",
+                "source": "manual",
+            }
+            for j in range(20)
+        ]
+        if i == 0:
+            rows[0]["groundtruth_arxiv_id"] = "ref.outside"
+        labels[pid] = rows
+
+    with pytest.raises(ValueError, match="in-pool"):
+        validate_label_quota(
+            labels,
+            n_publications_total=25,
+            k=1,
+            candidate_refs={pid: {"ref.ok"} for pid in labels},
+        )
 
 
 def test_manual_import_preserves_unknown_and_no_match(tmp_path):
@@ -798,21 +828,14 @@ def test_load_labels_skips_empty_manual_file(tmp_path):
 
 
 def test_pipeline_refuses_overwrite_existing_snapshot(tmp_path):
-    tables, labels_dir = _write_pipeline_fixture(tmp_path)
-    out_dir = tmp_path / "prepared"
-    run_preparation_pipeline(
-        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
-        prepared_dataset_dir=out_dir,
-    )
-    with pytest.raises(FileExistsError, match="refusing to overwrite"):
-        run_preparation_pipeline(
-            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
-            prepared_dataset_dir=out_dir,
-        )
-
-
-def test_pipeline_records_source_hash_and_total(tmp_path):
     import hashlib
+
+    def tree_hashes(root):
+        return {
+            str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(root.rglob("*"))
+            if path.is_file()
+        }
 
     tables, labels_dir = _write_pipeline_fixture(tmp_path)
     out_dir = tmp_path / "prepared"
@@ -821,14 +844,57 @@ def test_pipeline_records_source_hash_and_total(tmp_path):
         prepared_dataset_dir=out_dir, n_publications_total=7,
     )
 
+    labels_before = tree_hashes(labels_dir)
+    tables_before = tree_hashes(tables)
+    with pytest.raises(FileExistsError, match="refusing to overwrite"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=out_dir, n_publications_total=7,
+        )
+
+    # Guard phải chạy trước mọi mutation: nhãn auto và tables không được đổi.
+    assert tree_hashes(labels_dir) == labels_before
+    assert tree_hashes(tables) == tables_before
+
+
+def test_pipeline_records_source_hash_and_total(tmp_path):
+    import hashlib
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    write_json(
+        tables / "references_raw_response.json",
+        [{"arxiv_id": "man.001", "ref_s2_id": "s2", "ref_doi": "10.1000/x"}],
+    )
+    out_dir = tmp_path / "prepared"
+    summary = run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir, n_publications_total=7,
+    )
+
     report = read_json(out_dir / "dataset_report.json")
     assert report["n_publications_total"] == 7
+    assert report["seed"] == 42 and report["k"] == 1
+    assert report["labels_sha256_before"]
+    assert report["labels_sha256_after"]
+    assert report["partition_map_sha256"]
     assert report["input_sha256"]["bibtex.json"] == hashlib.sha256(
         (tables / "bibtex.json").read_bytes()
     ).hexdigest()
     assert report["input_sha256"]["references.json"] == hashlib.sha256(
         (tables / "references.json").read_bytes()
     ).hexdigest()
+    assert report["input_sha256"]["references_raw_response.json"] == hashlib.sha256(
+        (tables / "references_raw_response.json").read_bytes()
+    ).hexdigest()
+
+    schema = read_json(out_dir / "schema.json")
+    assert schema["row_counts"]["dataset_pairs"] == 366
+    manifest = read_json(out_dir / "manifest.json")
+    assert manifest["completion"] is True
+    assert summary["output_sha256"]["manifest.json"] == hashlib.sha256(
+        (out_dir / "manifest.json").read_bytes()
+    ).hexdigest()
+    assert manifest["input_sha256"]["references_raw_response.json"]
 
 
 def test_pipeline_cleans_staging_on_write_failure(tmp_path, monkeypatch):
@@ -844,8 +910,183 @@ def test_pipeline_cleans_staging_on_write_failure(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="simulated write failure"):
         run_preparation_pipeline(
             tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
-            prepared_dataset_dir=out_dir,
+            prepared_dataset_dir=out_dir, n_publications_total=7,
         )
 
     assert not out_dir.exists()
     assert not list(tmp_path.glob("prepared.staging-*"))
+
+
+def test_pipeline_keeps_empty_manual_paper_out_of_auto(tmp_path):
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    # man.005 đã được chọn manual nhưng file rỗng: không được tự chuyển auto.
+    (labels_dir / "manual" / "man.005.json").write_text("[]", encoding="utf-8")
+    out_dir = tmp_path / "prepared"
+
+    with pytest.raises(ValueError, match="man.005"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=out_dir, n_publications_total=7,
+        )
+
+    assert not (labels_dir / "automatic" / "man.005.json").exists()
+
+
+def test_pipeline_uses_explicit_staging_dir_and_lock(tmp_path):
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    stage_dir = tmp_path / "stage"
+    summary = run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir, n_publications_total=7,
+        staging_dir=stage_dir,
+    )
+    assert summary["publish_mode"] == "rename"
+    assert not stage_dir.exists()
+    assert (out_dir / "manifest.json").is_file()
+    assert not (tmp_path / "prepared.lock").exists()
+
+
+def test_pipeline_lock_blocks_concurrent_run(tmp_path):
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    (tmp_path / "prepared.lock").write_text("other-process", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="lock"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=out_dir, n_publications_total=7,
+        )
+    assert not out_dir.exists()
+
+
+def test_pipeline_copy_verify_when_cross_device(tmp_path, monkeypatch):
+    import src.m3_matching.prepare_dataset as prepare_module
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    monkeypatch.setattr(prepare_module, "_same_device", lambda *_a: False)
+    summary = run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir, n_publications_total=7,
+    )
+    assert summary["publish_mode"] == "copy_verify_rename"
+    assert (out_dir / "dataset_pairs.parquet").is_file()
+    assert not list(tmp_path.glob("prepared.publish-*"))
+
+
+def test_pipeline_cleans_staging_on_late_failure(tmp_path, monkeypatch):
+    import src.m3_matching.prepare_dataset as prepare_module
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("late report failure")
+
+    monkeypatch.setattr(prepare_module, "build_query_stats", boom)
+    with pytest.raises(RuntimeError, match="late report failure"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=out_dir, n_publications_total=7,
+        )
+
+    assert not out_dir.exists()
+    assert not list(tmp_path.glob("prepared.staging-*"))
+    assert not (tmp_path / "prepared.lock").exists()
+
+
+def test_weak_negative_variants_drop_and_downweight(tmp_path):
+    import pandas as pd
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir, n_publications_total=7,
+    )
+    weak_dir = tmp_path / "weak"
+    report = create_weak_negative_variants(
+        out_dir, weak_dir, keep_fraction=0.5, seed=42
+    )
+
+    train = pd.read_parquet(out_dir / "train_pairs.parquet")
+    drop = pd.read_parquet(weak_dir / "train_pairs_weakdrop.parquet")
+    down = pd.read_parquet(weak_dir / "train_pairs_weakdown.parquet")
+    weak_keys = {(f"auto.{i:03d}", f"ak{j}") for i in (1, 2) for j in range(5, 10)}
+
+    assert report["weak_queries_total"] == 10
+    assert (weak_dir / "weak_negative_variants.json").is_file()
+    assert not {(a, c) for a, c in zip(drop["arxiv_id"], drop["citation_key"])} & weak_keys
+    assert int(drop["label"].sum()) == int(train["label"].sum())
+    assert len(drop) <= len(train)
+    assert int(down["label"].sum()) == int(train["label"].sum())
+    assert len(down) <= len(train)
+    assert report["splits"]["train"]["weakdrop"]["positive_rows"] == int(train["label"].sum())
+
+    weak_dir_2 = tmp_path / "weak2"
+    report_2 = create_weak_negative_variants(
+        out_dir, weak_dir_2, keep_fraction=0.5, seed=42
+    )
+    assert (
+        report_2["splits"]["train"]["weakdown"]["output_rows"]
+        == report["splits"]["train"]["weakdown"]["output_rows"]
+    )
+
+
+def test_weak_negative_variants_reject_test_split(tmp_path):
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir, n_publications_total=7,
+    )
+    with pytest.raises(ValueError, match="Test"):
+        create_weak_negative_variants(
+            out_dir, tmp_path / "weak_test", splits=("test",)
+        )
+
+
+def test_audit_snapshot_passes_and_detects_corruption(tmp_path):
+    import pyarrow.parquet as pq
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir, n_publications_total=7,
+    )
+    report = audit_prepared_snapshot(out_dir, tables)
+    assert report["status"] == "PASS", report["errors"]
+
+    bad_dir = tmp_path / "bad"
+    bad_dir.mkdir()
+    table = pq.read_table(out_dir / "train_pairs.parquet").to_pylist()
+    table[0]["ref_arxiv_id"] = "ref.not.in.pool"
+    pq.write_table(
+        __import__("pyarrow").Table.from_pylist(table), bad_dir / "train_pairs.parquet"
+    )
+    for split in ("valid", "test"):
+        (out_dir / f"{split}_pairs.parquet").replace(bad_dir / f"{split}_pairs.parquet")
+    bad = audit_prepared_snapshot(bad_dir, tables)
+    assert bad["status"] == "FAIL"
+
+
+def test_doi_ablation_variant_zeroes_feature(tmp_path):
+    import pandas as pd
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir, n_publications_total=7,
+    )
+    abl_dir = tmp_path / "doi_ablation"
+    report = create_doi_ablation_variant(out_dir, abl_dir)
+    assert report["feature"] == "doi_match"
+    train = pd.read_parquet(abl_dir / "train_pairs_doi0.parquet")
+    source = pd.read_parquet(out_dir / "train_pairs.parquet")
+    assert len(train) == len(source)
+    assert (train["doi_match"] == 0).all()
+
+    with pytest.raises(ValueError, match="Test"):
+        create_doi_ablation_variant(out_dir, tmp_path / "doi_test", splits=("test",))

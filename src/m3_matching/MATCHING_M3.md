@@ -266,24 +266,27 @@ python -m src.m3_matching.prepare_dataset --k 1 --seed 42 --n-publications-total
 - `--demo`: Chế độ thử nghiệm dữ liệu mẫu nhỏ
 - `--elements-zip`: ZIP M2 chứa `elements.jsonl` (đọc trực tiếp, không giải nén)
 - `--elements-path`: đường dẫn `elements.jsonl` rời (mặc định `<tables-dir>/elements.jsonl`)
-- `--n-publications-total`: tổng publication được giao (manifest M1) làm mẫu số quota auto 10% (nếu bỏ trống sẽ fallback `len(bibs_by_paper)` kèm warning)
+- `--n-publications-total`: tổng publication được giao (manifest M1) làm mẫu số quota auto 10%; **bắt buộc** ở production, chỉ `--demo` mới fallback `len(bibs_by_paper)`
 - `--overwrite`: cho phép thay snapshot đã tồn tại (mặc định **từ chối**; khi bật sẽ backup bản cũ trước)
+- `--staging-dir`: ghi staging ở local (nên dùng trên Colab) rồi copy + verify hash trước khi rename sang output
 
-> Pipeline ghi vào thư mục **staging** (`<out>.staging-<pid>`), kiểm tra số dòng/schema rồi mới publish. Nếu lỗi, snapshot cũ không bị đụng. `dataset_report.json` có `input_sha256` (bibtex/references/elements); summary có `output_sha256`.
+> Pipeline **lock** theo `final_dir` (tránh 2 run cùng ghi), ghi staging rồi verify sâu (dtype, label 0/1, feature hữu hạn, GT==ref, key trùng, tổng label split). Nếu staging khác filesystem với output, pipeline copy sang thư mục tạm cạnh output, **verify hash sau copy** rồi mới rename. Snapshot có `manifest.json` (completion + hash input/label/output + code commit/seed/partition) và `schema.json`. `dataset_report.json` có hash `bibtex`, `references`, `references_raw_response`, elements, labels trước/sau và cờ `elements_degraded`.
 
 ### 3. Output Parquet sẵn sàng
 
-Ghi vào `prepared_dataset/` (cùng cấp `tables/`, không phải trong `tables/`):
+Ghi vào `prepared_dataset_<RUN_ID>/` (hoặc `prepared_dataset/` nếu đặt `M3_PREPARED_DIR`; cùng cấp `tables/`, không phải trong `tables/`):
 
 ```
-M3/range_{RANGE_ID}/prepared_dataset/
+M3/range_{RANGE_ID}/prepared_dataset_<RUN_ID>/
 ├── train_pairs.parquet    ← Dữ liệu huấn luyện (~70%)
 ├── valid_pairs.parquet    ← Dữ liệu kiểm tra khi phát triển (~10%)
 ├── test_pairs.parquet     ← Dữ liệu đánh giá MRR@5 (~20%)
 ├── dataset_pairs.parquet  ← Toàn bộ dữ liệu
 ├── unknown.parquet        ← Entry chưa xác định reference (tách riêng, dùng sau)
 ├── auto_abstentions.parquet ← Entry auto_no_match (heuristic abstention, audit)
-├── dataset_report.json    ← Báo cáo thống kê/kiểm toán
+├── dataset_report.json    ← Báo cáo thống kê/kiểm toán + hash input/label
+├── schema.json            ← Schema/row counts của dataset_pairs
+├── manifest.json          ← Completion manifest + hash output/code commit/seed/partition
 ├── label_balance.png
 ├── manual_match_per_paper.png
 ├── auto_rule_counts.png
@@ -297,7 +300,7 @@ M3/range_{RANGE_ID}/prepared_dataset/
 
 ## Notebook Workflow (từng Cell)
 
-File notebook: `notebooks/m3/M3_matching.ipynb` (31 cells)
+File notebook: `notebooks/m3/M3_matching.ipynb` (36 cells)
 
 | Cell (0-based) | Nội dung | Output |
 |------|---------|--------|
@@ -305,12 +308,13 @@ File notebook: `notebooks/m3/M3_matching.ipynb` (31 cells)
 | 5–8 | Cấu hình `RANGE_ID` + đường dẫn M1/M2/M3 | `TABLES_DIR`, `LABELS_DIR`, `PREPARED_DIR` |
 | 9–10 | Nạp `bibtex.json` + `references.json` | tables |
 | 11–13 | Export CSV template + **import nhãn manual** | `labels/manual/*.json` |
-| 14–15 | `run_preparation_pipeline`: auto label, quota, split, **pairs streaming** | `dataset/train/valid/test_pairs.parquet`, `unknown.parquet`, `auto_abstentions.parquet`, `dataset_report.json` |
-| 16–17 | Vẽ phân bố **14 feature** | `poster_feature_distribution.png` |
-| 18–24 | Phân tích: label balance, match/paper, missing metadata, correlation, rule counts, Global5 | `label_balance.png`, `manual_match_per_paper.png`, `missing_metadata.png`, `feature_correlation.png`, `auto_rule_counts.png`, `global5_label_balance.png` |
-| 25 | Kiểm tra file output | PASS/MISSING |
-| 26 | Checklist bàn giao | — |
-| 27–30 | Thống kê 14 feature + phân bổ manual/auto + tóm tắt poster | Bảng in ra |
+| 14 | `run_preparation_pipeline`: auto label, quota, split, **pairs streaming**, staging local | `dataset/train/valid/test_pairs.parquet`, `unknown.parquet`, `auto_abstentions.parquet`, `dataset_report.json`, `schema.json`, `manifest.json` |
+| 15–16 | Audit độc lập snapshot (mặc định tắt) | FK/GT/candidate completeness |
+| 17–19 | Weak-negative / DOI ablation variants (mặc định tắt) | `weak_negative_<RUN_ID>/`, `doi_ablation_<RUN_ID>/` |
+| 20–21 | Vẽ phân bố **14 feature** | `poster_feature_distribution.png` |
+| 22–30 | Phân tích: label balance, match/paper, missing metadata, correlation, rule counts, Global5, export | `label_balance.png`, `manual_match_per_paper.png`, `missing_metadata.png`, `feature_correlation.png`, `auto_rule_counts.png`, `global5_label_balance.png` |
+| 31 | Checklist bàn giao | — |
+| 32–35 | Thống kê 14 feature + phân bổ manual/auto + tóm tắt poster | Bảng in ra |
 
 **Lưu ý:** phần manual labeling nằm ở cell 11–13; phần còn lại chạy tự động.
 
@@ -323,9 +327,9 @@ import pandas as pd
 from src.m3_matching.features import feature_names
 
 # Đọc 3 tập
-train_df = pd.read_parquet("prepared_dataset/train_pairs.parquet")
-valid_df = pd.read_parquet("prepared_dataset/valid_pairs.parquet")
-test_df = pd.read_parquet("prepared_dataset/test_pairs.parquet")
+train_df = pd.read_parquet("prepared_dataset_<RUN_ID>/train_pairs.parquet")
+valid_df = pd.read_parquet("prepared_dataset_<RUN_ID>/valid_pairs.parquet")
+test_df = pd.read_parquet("prepared_dataset_<RUN_ID>/test_pairs.parquet")
 
 # Lấy features + label
 features = feature_names()  # ['title_levenshtein', 'title_token_sort', ..., 'cite_count']
@@ -364,7 +368,10 @@ print(f"Test Accuracy: {accuracy_score(test_df['label'], y_pred):.4f}")
 | `auto_match_one` | Heuristic: DOI → exact title → fuzzy title + tác giả + năm; chỉ refs **cùng** paper; trả `ref_arxiv_id` hoặc `None` |
 | `auto_label_publication` | Chạy matcher cho **mọi** BibTeX entry của 1 paper |
 | `load_labels` / `save_labels` | Đọc/ghi `labels/manual|automatic/{arxiv_id}.json` |
-| `validate_label_quota` | Raise nếu thiếu 5 papers / 20 cặp match / 100 cặp match tổng / 10% auto |
+| `validate_label_quota` | Raise nếu thiếu 5 papers / 20 cặp match **in-pool** / 100 cặp match tổng / 10% auto; GT ngoài pool và file manual rỗng bị tính đúng (0 match) |
+| `load_manual_paper_ids` | Danh sách paper manual đã chọn, **kể cả file JSON rỗng**, để loại khỏi auto pool |
+| `weak_negative.py` | Tạo biến thể `weakdrop`/`weakdown` cho Train/Valid; `create_doi_ablation_variant` zero `doi_match` |
+| `audit_snapshot.py` | Audit độc lập FK BibTeX/References, GT==ref và candidate completeness trên Parquet |
 
 ### `features.py`
 | Hàm | Chức năng |
@@ -444,7 +451,7 @@ data/hf_dataset/data/predictions/*.parquet
 ```powershell
 python -m pytest tests/test_m3_matching.py -v
 ```
-✅ 46/46 tests pass
+✅ 56/56 tests `test_m3_matching.py` pass (88/88 toàn bộ test M3)
 
 | Nhóm | Test | Nội dung kiểm tra |
 |------|------|-------------------|
@@ -500,8 +507,14 @@ assert prepare_reference_record(
 ```
 
 Các test mới (04/12): `test_validate_label_quota_rejects_zero_match_manual_paper`,
-`test_load_labels_skips_empty_manual_file`, `test_pipeline_refuses_overwrite_existing_snapshot`,
-`test_pipeline_records_source_hash_and_total`, `test_pipeline_cleans_staging_on_write_failure`.
+`test_validate_label_quota_rejects_outside_pool_matches`,
+`test_load_labels_skips_empty_manual_file`, `test_pipeline_keeps_empty_manual_paper_out_of_auto`,
+`test_pipeline_refuses_overwrite_existing_snapshot` (kiểm hash labels/tables),
+`test_pipeline_records_source_hash_and_total` (manifest/schema/raw DOI hash),
+`test_pipeline_cleans_staging_on_write_failure`, `test_pipeline_cleans_staging_on_late_failure`,
+`test_pipeline_uses_explicit_staging_dir_and_lock`, `test_pipeline_lock_blocks_concurrent_run`,
+`test_pipeline_copy_verify_when_cross_device`, `test_weak_negative_variants_drop_and_downweight`,
+`test_doi_ablation_variant_zeroes_feature`, `test_audit_snapshot_passes_and_detects_corruption`.
 
 ### Demo pipeline
 ```powershell

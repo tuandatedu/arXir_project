@@ -1,0 +1,283 @@
+"""Tạo biến thể thực nghiệm cho weak negatives (auto_no_match).
+
+Pipeline chính vẫn giữ ``auto_no_match`` như all-negative pairs để tái lập
+(baseline). Module này đọc một snapshot đã khóa và sinh thêm các biến thể
+**chỉ cho Train/Valid**:
+
+- ``drop``: bỏ toàn bộ cặp của query ``auto_no_match``.
+- ``downweight``: giữ một tỉ lệ query ``auto_no_match`` (mặc định 50%) theo
+  hash tất định; mọi cặp của cùng query được giữ/bỏ cùng nhau.
+
+Không sửa Test và không ghi đè snapshot gốc. Dùng ``auto_abstentions.parquet``
+để nhận diện query weak-negative (manual no_match không bị ảnh hưởng).
+
+Ví dụ:
+    python -m src.m3_matching.weak_negative \
+        --prepared-dir data/range_1/prepared_dataset \
+        --output-dir data/range_1/prepared_dataset_weak \
+        --keep-fraction 0.5
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import logging
+from pathlib import Path
+
+LOG = logging.getLogger(__name__)
+
+KEY_SEP = "\x1f"
+
+
+def _weak_query_keys(abstentions_path: Path) -> set[str]:
+    import pyarrow.parquet as pq
+
+    if not Path(abstentions_path).is_file():
+        raise FileNotFoundError(
+            f"Thiếu auto_abstentions.parquet: {abstentions_path}"
+        )
+    table = pq.read_table(
+        abstentions_path, columns=["arxiv_id", "citation_key"]
+    )
+    return {
+        f"{a}{KEY_SEP}{c}"
+        for a, c in zip(
+            table["arxiv_id"].to_pylist(), table["citation_key"].to_pylist()
+        )
+    }
+
+
+def _downweight_keep(keys: set[str], keep_fraction: float, seed: int) -> set[str]:
+    """Chọn tất định theo hash để cùng seed luôn cho cùng tập query."""
+    if not 0.0 <= keep_fraction <= 1.0:
+        raise ValueError("keep_fraction phải nằm trong [0, 1].")
+    threshold = int(keep_fraction * 10_000)
+    kept: set[str] = set()
+    for key in keys:
+        digest = hashlib.sha256(f"{seed}:{key}".encode("utf-8")).digest()
+        if int.from_bytes(digest[:8], "big") % 10_000 < threshold:
+            kept.add(key)
+    return kept
+
+
+def _write_variant(
+    pairs_path: Path,
+    output_path: Path,
+    drop_keys: set[str],
+    policy: str,
+) -> dict[str, int]:
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    drop_array = pa.array(sorted(drop_keys)) if drop_keys else None
+    input_rows = output_rows = positive_rows = dropped_rows = 0
+    writer = None
+    try:
+        parquet = pq.ParquetFile(pairs_path)
+        schema = parquet.schema_arrow
+        for batch in parquet.iter_batches(batch_size=200_000):
+            input_rows += batch.num_rows
+            if drop_array is None:
+                filtered = batch
+            else:
+                combined = pc.binary_join_element_wise(
+                    batch.column("arxiv_id"),
+                    batch.column("citation_key"),
+                    KEY_SEP,
+                )
+                is_drop = pc.is_in(combined, value_set=drop_array)
+                filtered = batch.filter(pc.invert(is_drop))
+            output_rows += filtered.num_rows
+            if filtered.num_rows:
+                positive_rows += int(
+                    pc.sum(filtered.column("label")).as_py() or 0
+                )
+                if writer is None:
+                    writer = pq.ParquetWriter(
+                        output_path, schema, compression="zstd"
+                    )
+                writer.write_batch(filtered)
+    finally:
+        if writer is not None:
+            writer.close()
+
+    if writer is None:
+        pq.write_table(
+            pa.Table.from_pylist([], schema=schema), output_path,
+            compression="zstd",
+        )
+
+    dropped_rows = input_rows - output_rows
+    return {
+        "input_rows": input_rows,
+        "output_rows": output_rows,
+        "positive_rows": positive_rows,
+        "weak_rows_dropped": dropped_rows,
+        "policy": policy,
+    }
+
+
+def create_doi_ablation_variant(
+    prepared_dir: Path,
+    output_dir: Path,
+    splits: tuple[str, ...] = ("train", "valid"),
+) -> dict:
+    """Tạo biến thể ``doi_match = 0`` cho Train/Valid (DOI ablation)."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    prepared_dir = Path(prepared_dir)
+    output_dir = Path(output_dir)
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise FileExistsError(
+            f"Output folder is not empty; refusing to overwrite: {output_dir}"
+        )
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    report: dict = {
+        "prepared_dir": str(prepared_dir),
+        "output_dir": str(output_dir),
+        "feature": "doi_match",
+        "note": "Đặt doi_match=0 để đo đóng góp của DOI; không dùng Test để chọn model.",
+        "splits": {},
+    }
+    for split in splits:
+        if split == "test":
+            raise ValueError(
+                "Không tạo biến thể cho Test: không dùng Test để chọn phương pháp."
+            )
+        path = prepared_dir / f"{split}_pairs.parquet"
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        out_path = output_dir / f"{split}_pairs_doi0.parquet"
+
+        parquet = pq.ParquetFile(path)
+        schema = parquet.schema_arrow
+        field_idx = schema.get_field_index("doi_match")
+        if field_idx < 0:
+            raise ValueError(f"{path} không có cột doi_match.")
+        doi_type = schema.field(field_idx).type
+        writer = None
+        rows = 0
+        try:
+            for batch in parquet.iter_batches(batch_size=200_000):
+                arrays = [
+                    batch.column(i) if i != field_idx
+                    else pa.array([0] * batch.num_rows, type=doi_type)
+                    for i in range(batch.num_columns)
+                ]
+                new_batch = pa.RecordBatch.from_arrays(arrays, schema=batch.schema)
+                if writer is None:
+                    writer = pq.ParquetWriter(
+                        out_path, schema, compression="zstd"
+                    )
+                writer.write_batch(new_batch)
+                rows += batch.num_rows
+        finally:
+            if writer is not None:
+                writer.close()
+        if writer is None:
+            pq.write_table(
+                pa.Table.from_pylist([], schema=schema), out_path,
+                compression="zstd",
+            )
+        report["splits"][split] = {"rows": rows, "output": str(out_path)}
+        LOG.info("Đã tạo DOI ablation cho %s -> %s", split, out_path)
+
+    report_path = output_dir / "doi_ablation_report.json"
+    report_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return report
+
+
+def create_weak_negative_variants(
+    prepared_dir: Path,
+    output_dir: Path,
+    keep_fraction: float = 0.5,
+    seed: int = 42,
+    splits: tuple[str, ...] = ("train", "valid"),
+) -> dict:
+    """Sinh biến thể drop/downweight cho các split cho phép (mặc định Train/Valid)."""
+    prepared_dir = Path(prepared_dir)
+    output_dir = Path(output_dir)
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise FileExistsError(
+            f"Output folder is not empty; refusing to overwrite: {output_dir}"
+        )
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    weak_keys = _weak_query_keys(prepared_dir / "auto_abstentions.parquet")
+    kept_keys = _downweight_keep(weak_keys, keep_fraction, seed)
+    drop_set = weak_keys
+    downweight_drop = weak_keys - kept_keys
+
+    report: dict = {
+        "prepared_dir": str(prepared_dir),
+        "output_dir": str(output_dir),
+        "weak_queries_total": len(weak_keys),
+        "downweight_keep_fraction": keep_fraction,
+        "downweight_kept_queries": len(kept_keys),
+        "seed": seed,
+        "splits": {},
+        "note": (
+            "auto_no_match là weak negative do heuristic; biến thể này chỉ dùng "
+            "để so sánh trên Train/Valid. Không dùng Test đã xem để chọn model."
+        ),
+    }
+
+    for split in splits:
+        if split == "test":
+            raise ValueError(
+                "Không tạo biến thể cho Test: không dùng Test để chọn phương pháp."
+            )
+        pairs_path = prepared_dir / f"{split}_pairs.parquet"
+        if not pairs_path.is_file():
+            raise FileNotFoundError(pairs_path)
+
+        drop_path = output_dir / f"{split}_pairs_weakdrop.parquet"
+        down_path = output_dir / f"{split}_pairs_weakdown.parquet"
+        report["splits"][split] = {
+            "weakdrop": _write_variant(pairs_path, drop_path, drop_set, "drop"),
+            "weakdown": _write_variant(
+                pairs_path, down_path, downweight_drop, "downweight"
+            ),
+        }
+        LOG.info(
+            "Đã tạo biến thể weak-negative cho %s -> %s, %s",
+            split, drop_path, down_path,
+        )
+
+    report_path = output_dir / "weak_negative_variants.json"
+    report_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    LOG.info("Đã ghi báo cáo -> %s", report_path)
+    return report
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s"
+    )
+    parser = argparse.ArgumentParser(
+        description="Tạo biến thể weak-negative (drop/downweight) cho Train/Valid"
+    )
+    parser.add_argument("--prepared-dir", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--keep-fraction", type=float, default=0.5)
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args()
+    create_weak_negative_variants(
+        args.prepared_dir,
+        args.output_dir,
+        keep_fraction=args.keep_fraction,
+        seed=args.seed,
+    )
+
+
+if __name__ == "__main__":
+    main()

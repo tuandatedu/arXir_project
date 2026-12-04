@@ -44,20 +44,26 @@ python -m src.m3_matching.run_m3
 | 6. Train/valid/test split | `split.py` | `split_publications(labels, k=...)` |
 
 Deliver to Person 2: `data/tables/{train,valid,test,dataset}_pairs.parquet`, cùng
-`unknown.parquet` (entry chưa xác định), `auto_abstentions.parquet` (entry `auto_no_match` để audit)
-và `dataset_report.json`. Pairs được sinh & ghi **theo từng publication** (streaming Parquet);
+`unknown.parquet` (entry chưa xác định), `auto_abstentions.parquet` (entry `auto_no_match` để audit),
+`dataset_report.json`, `schema.json` và `manifest.json` (hash input/label/output + code commit).
+Pairs được sinh & ghi **theo từng publication** (streaming Parquet);
 `elements.jsonl` stream từ ZIP nên RAM thấp khi corpus lớn.
 
 ```bash
 python -m src.m3_matching.manual_tool --find-candidates
 python -m src.m3_matching.manual_tool --export-template <arxiv_id>
 python -m src.m3_matching.manual_tool --import-csv data/labels/manual/<arxiv_id>.csv
-python -m src.m3_matching.prepare_dataset --k 1 --max-auto 450 --n-publications-total <N>
+python -m src.m3_matching.prepare_dataset --k 1 --max-auto 450 --n-publications-total <N> \
+  --staging-dir /content/m3_staging
+python -m src.m3_matching.weak_negative --prepared-dir <snapshot> --output-dir <variants>
+python -m src.m3_matching.audit_snapshot --prepared-dir <snapshot> --tables-dir <tables>
 ```
 
 > Mặc định pipeline **không ghi đè** snapshot đã tồn tại; dùng `--overwrite` để backup bản cũ rồi thay.
-> Output ghi qua **staging** (`<out>.staging-<pid>`), kiểm tra số dòng/schema rồi mới publish;
-> `dataset_report.json` có `input_sha256`, summary có `output_sha256`.
+> Output ghi qua **staging** (local nếu truyền `--staging-dir`), kiểm tra sâu schema/types/label/feature/
+> duplicate/partition rồi copy + verify hash trước khi rename sang output. Có **lock** theo `final_dir`
+> để tránh 2 run ghi cùng snapshot. `dataset_report.json` có hash input (gồm raw DOI) và labels
+> trước/sau; `manifest.json` là completion manifest bền vững.
 
 Use three `review_status` values: `match`, `no_match`, and `unknown`. Set `match` when the true candidate is in the pool. Set `no_match` when none of the candidates is correct; keep the true ID in `groundtruth_arxiv_id` if it is known but outside the pool, otherwise leave GT blank. Use `unknown` when unresolved. Suggested IDs are never copied automatically. `unknown` is not evidence of a negative match and must not be converted to `no_match`.
 
@@ -164,7 +170,7 @@ Nhóm dùng LLM / pretrained model sẽ bị chấm **tách** nhóm chỉ dùng 
 | `match_rule_one` | Trả `(ref_arxiv_id, rule)` — dùng cho rule counts |
 | `count_match_rules` | Đếm entry theo luật (explicit/doi/title/fuzzy/ambiguous/no_match), read-only |
 | `load_labels` / `save_labels` | json như trên |
-| `validate_label_quota` | Raise nếu thiếu 5 papers / **20 cặp match**/paper / **100 cặp match** tổng / 10% auto; `no_match`/`unknown` không tính quota |
+| `validate_label_quota` | Raise nếu thiếu 5 papers / **20 cặp match in-pool**/paper / **100 cặp match** tổng / 10% auto; GT ngoài candidate pool và `no_match`/`unknown` không tính quota; manual file rỗng vẫn bị tính là manual 0 match |
 
 ### `features.py` — bắt buộc giải thích từng feature (README + poster)
 

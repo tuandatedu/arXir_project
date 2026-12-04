@@ -100,16 +100,21 @@ Các đường dẫn Windows trong manifest là lịch sử của máy chạy; t
 ### Phân tích dữ liệu M3 (README/poster)
 
 Notebook [`notebooks/m3/M3_matching.ipynb`](notebooks/m3/M3_matching.ipynb) sinh các biểu đồ
-phân tích vào `prepared_dataset/`: `label_balance.png`, `manual_match_per_paper.png`,
+phân tích vào `prepared_dataset_<RUN_ID>/`: `label_balance.png`, `manual_match_per_paper.png`,
 `auto_rule_counts.png`, `poster_feature_distribution.png` (14 feature), `feature_correlation.png`,
-`missing_metadata.png`, `global5_label_balance.png`. Quota manual tính theo **cặp match**
-(≥5 paper, mỗi paper ≥20; `no_match`/`unknown` không tính). `unknown.parquet` tách riêng entry
-chưa xác định reference (không vào train/valid/test); `auto_abstentions.parquet` tách các entry
-`auto_no_match` (heuristic abstention) để audit; `dataset_report.json` giữ số liệu kiểm toán.
+`missing_metadata.png`, `global5_label_balance.png`. Quota manual tính theo **cặp match in-pool**
+(≥5 paper, mỗi paper ≥20; GT ngoài candidate pool không tính; `no_match`/`unknown` không tính).
+`unknown.parquet` tách riêng entry chưa xác định reference (không vào train/valid/test);
+`auto_abstentions.parquet` tách các entry `auto_no_match` (heuristic abstention) để audit;
+`dataset_report.json` giữ số liệu kiểm toán, `manifest.json` + `schema.json` khóa input/label/output.
 `generate_training_dataset` ghi pairs **theo từng publication** (streaming Parquet) và stream
-`elements.jsonl` từ ZIP, nên RAM thấp khi mở rộng candidate pool. Pipeline ghi qua **staging**,
-kiểm tra số dòng/schema rồi mới publish; mặc định **không ghi đè** snapshot cũ (`--overwrite` để thay).
-`dataset_report.json` ghi `input_sha256` của bibtex/references/elements.
+`elements.jsonl` từ ZIP, nên RAM thấp khi mở rộng candidate pool. Pipeline ghi staging ở local
+(`--staging-dir`, nên dùng `/content/...` trên Colab), verify hash rồi mới copy/rename sang Drive;
+mặc định **không ghi đè** snapshot cũ (`--overwrite` để thay, có backup + lock).
+`dataset_report.json` ghi hash bibtex/references/raw DOI/elements và labels trước/sau.
+Biến thể thực nghiệm: `python -m src.m3_matching.weak_negative` (drop/downweight weak negatives)
+và `create_doi_ablation_variant` (zero `doi_match`); audit độc lập:
+`python -m src.m3_matching.audit_snapshot`.
 Chi tiết: [hướng dẫn matching](src/m3_matching/MATCHING_M3.md).
 
 ## Chạy thực tế theo thứ tự

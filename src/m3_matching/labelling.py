@@ -17,6 +17,7 @@ from src.common.config import (
 )
 
 from src.common.io import read_json
+from src.common.ids import normalize_arxiv_id
 
 from src.m3_matching.cleaning import (
     prepare_bibtex_record,
@@ -560,7 +561,6 @@ def load_labels(
     # --------------------------------------------------------
     # Load automatic labels from ZIP
     # --------------------------------------------------------
-
     auto_dir = labels_dir / "automatic"
 
     auto_zip = auto_dir / "automatic.zip"
@@ -614,6 +614,19 @@ def load_labels(
     result.update(auto_labels)
 
     return result
+
+
+def load_manual_paper_ids(labels_dir: Path) -> set[str]:
+    """Danh sách publication đã chọn làm manual, KỂ CẢ file JSON rỗng.
+
+    ``load_labels`` bỏ qua file manual rỗng để tránh tạo publication không có
+    entry. Tuy nhiên paper đã chọn vẫn phải được giữ trong manual pool: không
+    được tự động chuyển sang automatic chỉ vì file chưa có nhãn.
+    """
+    manual_dir = Path(labels_dir) / "manual"
+    if not manual_dir.exists():
+        return set()
+    return {path.stem for path in manual_dir.glob("*.json")}
 
 
 # ============================================================
@@ -799,6 +812,8 @@ def validate_label_quota(
     k: int = 1,
     bibtex_counts: dict[str, int] | None = None,
     bibtex_keys: dict[str, set[str]] | None = None,
+    candidate_refs: dict[str, set[str]] | None = None,
+    extra_manual_ids: set[str] | None = None,
 ) -> None:
     """
     Kiểm tra quota theo yêu cầu M3.
@@ -824,6 +839,17 @@ def validate_label_quota(
 
         Nếu truyền vào, kiểm tra số auto labels có bằng
         số BibTeX entries thực tế hay không.
+
+    candidate_refs:
+        Nếu truyền vào, chỉ đếm cặp match có groundtruth nằm trong candidate
+        pool thật của publication. GT ngoài pool không được tính quota.
+        Đây là điểm quan trọng: 20 cặp "match" nhưng 1 GT ngoài pool chỉ còn
+        19 cặp in-pool hợp lệ.
+
+    extra_manual_ids:
+        Các publication đã chọn manual nhưng file JSON rỗng/chưa có nhãn.
+        Chúng vẫn bị tính là manual (0 match) để quota thất bại rõ ràng,
+        thay vì âm thầm rơi vào automatic pool.
     """
 
     if k < 1:
@@ -844,29 +870,55 @@ def validate_label_quota(
     # no_match/confirmed_no_match/unknown KHÔNG phải nhãn nên không tính.
     manual_papers: dict[str, int] = {}
     manual_ids: set[str] = set()
+    manual_outside_pool: dict[str, int] = {}
     auto_papers: dict[str, int] = {}
     matched_statuses = {"match", "confirmed_match"}
+
+    def _norm(value: Any) -> str | None:
+        if value is None or not str(value).strip():
+            return None
+        try:
+            return normalize_arxiv_id(str(value))
+        except ValueError:
+            return str(value).strip()
 
     for arxiv_id, rows in labels.items():
         source = rows[0].get("source")
 
         if source == "manual":
             manual_ids.add(arxiv_id)
-            matched = sum(
-                1 for row in rows
-                if (
-                    str(row.get("label_status") or "").strip().lower()
-                    in matched_statuses
-                ) or (
-                    not str(row.get("label_status") or "").strip()
-                    and str(row.get("groundtruth_arxiv_id") or "").strip()
+            pool = None
+            if candidate_refs is not None:
+                pool = {
+                    normalized
+                    for ref in candidate_refs.get(arxiv_id, set())
+                    if (normalized := _norm(ref)) is not None
+                }
+            matched = 0
+            outside = 0
+            for row in rows:
+                status = str(row.get("label_status") or "").strip().lower()
+                gt_raw = str(row.get("groundtruth_arxiv_id") or "").strip()
+                is_match = status in matched_statuses or (
+                    not status and gt_raw
                 )
-            )
+                if not is_match:
+                    continue
+                gt = _norm(gt_raw)
+                if gt and pool is not None and gt not in pool:
+                    outside += 1
+                    continue
+                matched += 1
             if matched:
                 manual_papers[arxiv_id] = matched
+            if outside:
+                manual_outside_pool[arxiv_id] = outside
 
         elif source == "auto":
             auto_papers[arxiv_id] = len(rows)
+
+    if extra_manual_ids:
+        manual_ids.update(extra_manual_ids)
 
     # --------------------------------------------------------
     # Check pool overlap.
@@ -902,10 +954,16 @@ def validate_label_quota(
     for arxiv_id in sorted(manual_ids):
         count = manual_papers.get(arxiv_id, 0)
         if count < MIN_LABELED_ENTRIES_PER_MANUAL_PAPER:
+            outside = manual_outside_pool.get(arxiv_id, 0)
+            detail = (
+                f" ({outside} GT ngoài candidate pool không được tính)"
+                if outside
+                else ""
+            )
             raise ValueError(
-                f"Manual publication {arxiv_id} có {count} cặp match, "
+                f"Manual publication {arxiv_id} có {count} cặp match in-pool, "
                 f"yêu cầu ít nhất "
-                f"{MIN_LABELED_ENTRIES_PER_MANUAL_PAPER}."
+                f"{MIN_LABELED_ENTRIES_PER_MANUAL_PAPER}.{detail}"
             )
 
     # --------------------------------------------------------
@@ -998,6 +1056,9 @@ def validate_label_quota(
     print(f"Total publications:         {n_publications_total}")
     print(f"Manual publications:        {n_manual}")
     print(f"Manual matched pairs:       {total_manual_entries}")
+    total_outside = sum(manual_outside_pool.values())
+    if total_outside:
+        print(f"Manual GT outside pool:     {total_outside} (not counted)")
     print(f"Automatic publications:     {n_auto}")
     print(f"Remaining publications:     {remaining_pool}")
     print(f"Required automatic:         {required_auto}")
