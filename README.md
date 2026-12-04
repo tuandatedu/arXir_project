@@ -1,236 +1,333 @@
-# arXiv Project — BibTeX–Reference Matching
+<h1 align="center">arXir</h1>
 
-Dự án Intro to Data Science gồm ba milestone: thu thập tài liệu arXiv và
-references (M1), phân tích LaTeX/BibTeX (M2), rồi ghép từng BibTeX entry với
-reference có arXiv ID trong cùng publication (M3). Chia sẻ theo milestone và
-pipeline dùng chung; riêng dữ liệu nộp cuối cùng được trích theo dải ID của
-từng thành viên.
+<h3 align="center">From Raw LaTeX to Reference Matching</h3>
 
-[Statement M3 chính thức](https://hcmus-cs-ta.github.io/lab-book/intro-ds/statement/matching/)
-quy định Top-5, MRR@5 và sáu bảng Parquet của dataset cuối cùng.
+<p align="center">Build a version-aware arXiv corpus, parse scientific documents, and rank the papers behind BibTeX citations.</p>
 
-## Phân công và tài liệu
+<p align="center">
+  <a href="README.md"><img src="https://img.shields.io/badge/Language-English-2563EB?style=for-the-badge" alt="Language English"></a>
+  <a href="README.vi.md"><img src="https://img.shields.io/badge/Ngôn_ngữ-Tiếng_Việt-29695B?style=for-the-badge" alt="Ngôn ngữ Tiếng Việt"></a>
+</p>
 
-| Phần | Code / trách nhiệm | Tài liệu |
-| --- | --- | --- |
-| M1 | `src/m1_crawling/`: metadata, mọi version `.tex/.bib`, references Semantic Scholar | [README M1](src/m1_crawling/README.md) · [Tài liệu bổ sung](docs/m1/README.md) |
-| M2 | `src/m2_parsing/`: đường biên dịch, hierarchy, cleanup, BibTeX và dedup | [README M2](src/m2_parsing/README.md) |
-| M3 | `src/m3_matching/`: dữ liệu cặp, huấn luyện, đánh giá và Top-5 | [README M3](src/m3_matching/README.md) · [Hướng dẫn chuẩn bị dữ liệu](src/m3_matching/MATCHING_M3.md) |
-| Utils / schema | `src/common/`: ID, I/O, schema phẳng và đo tài nguyên | [README chung](src/common/README.md) |
-| Hugging Face | Thành viên xuất bản tích hợp năm bảng M1/M2 với `predictions` của ML | [Checklist + dataset card](docs/huggingface/README.md) |
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/pandas-150458?logo=pandas&logoColor=white" alt="pandas">
+  <img src="https://img.shields.io/badge/NumPy-013243?logo=numpy&logoColor=white" alt="NumPy">
+  <img src="https://img.shields.io/badge/scikit--learn-F7931E?logo=scikitlearn&logoColor=white" alt="scikit-learn">
+  <img src="https://img.shields.io/badge/LightGBM-298755" alt="LightGBM">
+  <img src="https://img.shields.io/badge/Hugging_Face-FFD21E?logo=huggingface&logoColor=black" alt="Hugging Face">
+</p>
 
-Luồng đọc: README này tổng quan M1–M3 → README Milestone 3 trong bảng trên,
-trình bày đầy đủ Data Preparation và Machine Learning & Evaluation → tài liệu
-kỹ thuật M3 Machine Learning & Evaluation được liên kết từ README Milestone 3 khi cần chi tiết ML.
+<p align="center"><b>Introduction to Data Science · Group 06 · FIT, HCMUS</b></p>
 
-`M3-feature` là nhánh nguồn cho Cleaning, Labeling và Feature Engineering.
-`M3-model` tiếp nhận các bảng cặp đã khóa từ quy trình đó để huấn luyện, đánh
-giá và xuất dự đoán. Candidate pool chỉ gồm references có arXiv ID hợp lệ.
+<p align="center">
+  <a href="https://hdduong160506.github.io/introds-team06-report/">Project report</a> ·
+  <a href="figures/poster.pdf">Research poster</a> ·
+  <a href="notebooks/README.md">Notebooks</a> ·
+  <a href="#quick-start">Quick start</a>
+</p>
 
-Xem [mục lục notebooks](notebooks/README.md) để chạy các bước chuẩn bị dữ liệu
-của từng milestone trên Colab.
+---
 
-Quy trình M3 hiện hành:
-`Cleaning → Labeling → 14 Features → Chọn 13 Features → Train LR13/LightGBM13 → Validation → Test → Top-5 Predictions`.
-LR13 là mô hình chính, LightGBM13 là đối chứng phi tuyến; cả hai đã được huấn
-luyện trên Train và đánh giá trên Validation/Test. B1/B2 là baselines không
-cần huấn luyện. [Runner M3 Machine Learning & Evaluation](run_m3_ml.ps1) vận hành phần ML
-từ Prepare theo split đã khóa đến đánh giá và xuất predictions bằng LR13.
+## Overview
 
-## Cài đặt
+**arXir** connects **M1 acquisition**, **M2 hierarchical LaTeX parsing**, and **M3 reference matching**. It preserves paper revisions, reuses identical content across versions, and matches each BibTeX entry to candidate references from the same citing publication.
 
-Python 3.10 trở lên. Từ thư mục gốc project:
+The [poster](figures/poster.pdf) reports results on **25,000 publications**, **907,856 references**, and **23,513,336 entry–reference pairs**. Matching experiments compare interpretable baselines, Logistic Regression, and LightGBM using 14 engineered features.
+
+## Features
+
+- 📥 **Recoverable acquisition** with version tracking, checkpoints, selective recovery, and Semantic Scholar reference caching.
+- 🧩 **Structured parsing** of headings, sentences, formulas, figures, tables, and bibliography entries.
+- ♻️ **Cross-version deduplication** with shared content IDs and separate hierarchy edges per version.
+- 🔎 **Reference matching** from normalized titles, authors, years, DOI, and citation frequency.
+- 📊 **Controlled evaluation** with publication-disjoint splits, metadata masking, and expanded candidate pools.
+- 🤗 **Dataset delivery** through six Parquet tables: papers, references, elements, hierarchy, bibtex, and predictions.
+
+## Architecture
+
+### Data and matching pipeline
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#EEE9FF", "primaryBorderColor": "#A78BFA", "primaryTextColor": "#172033", "lineColor": "#555555", "fontFamily": "Arial", "fontSize": "14px"}}}%%
+flowchart LR
+    A["Assigned<br/>arXiv IDs"] --> B["M1 · Acquire<br/>metadata + versions<br/>+ S2 references"]
+    B --> C["M2 · Parse LaTeX<br/>hierarchy + BibTeX<br/>+ deduplication"]
+    B --> D["M3 · Clean + label<br/>same-paper<br/>candidate pairs"]
+    C --> D
+    D --> E["14 features<br/>score candidates<br/>+ rank Top-5"]
+    E --> F["MRR@5<br/>six Parquet tables<br/>+ report"]
+```
+
+Candidates are generated within each citing publication. The reported experiments split by publication so that no paper crosses Train, Validation, and Test. Unknown labels are audited and excluded rather than treated as negatives.
+
+### M1 · Recoverable crawling and reference acquisition
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#EEE9FF", "primaryBorderColor": "#A78BFA", "primaryTextColor": "#172033", "lineColor": "#555555", "fontFamily": "Arial", "fontSize": "14px"}}}%%
+flowchart LR
+    A["Discover<br/>metadata batches<br/>up to 80 IDs"] --> B["Retrieve<br/>every revision<br/>v1 to vN"]
+    B --> C["Filter source<br/>keep .tex + .bib<br/>64 MiB stream cap"]
+    C --> D["Checkpoint<br/>50-ID batches<br/>+ status manifests"]
+    D --> E["References<br/>Semantic Scholar<br/>cache + raw metadata"]
+    D --> F["Selective recovery<br/>retry failed versions"]
+    F --> B
+```
+
+Unavailable LaTeX remains an explicit empty record, separate from a technical error. Recovery keeps successful revisions and retries failed work. Raw reference metadata, including DOI, is retained for matching.
+
+### M2 · Hierarchical parsing and shared content
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#EEE9FF", "primaryBorderColor": "#A78BFA", "primaryTextColor": "#172033", "lineColor": "#555555", "fontFamily": "Arial", "fontSize": "14px"}}}%%
+flowchart LR
+    A["Version 1<br/>document root"] --> B["Heading A<br/>Introduction"]
+    C["Version 2<br/>document root"] --> D["Heading B<br/>Background"]
+    B --> E["Shared sentence ID<br/>identical cleaned text"]
+    D --> E
+    E --> F["Store content once<br/>preserve per-version<br/>parent edges"]
+```
+
+The parser locates the root document and follows active input/include dependencies. It protects math, abbreviations, URLs, and decimals when splitting sentences. Bibliography is handled separately, while acknowledgements and appendices remain in the hierarchy. Shared content IDs preserve each version's structure.
+
+### M3 · Automatic labeling cascade
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#EEE9FF", "primaryBorderColor": "#A78BFA", "primaryTextColor": "#172033", "lineColor": "#555555", "fontFamily": "Arial", "fontSize": "14px"}}}%%
+flowchart LR
+    A["Unique arXiv ID<br/>exact identifier"] -->|"unresolved"| B["DOI<br/>normalized<br/>exact match"]
+    B -->|"unresolved"| C["Exact title<br/>normalized<br/>at least 8 characters"]
+    C -->|"unresolved"| D["Fuzzy title<br/>author overlap<br/>+ year checks"]
+    D --> E["First valid match<br/>or unresolved<br/>label status"]
+```
+
+The reported fuzzy rule requires title similarity ≥0.88 with author overlap, or ≥0.95, together with a year gap ≤1 or missing year. Score gaps below 0.05 are rejected. Candidate arXiv IDs are deduplicated, with at most one positive per entry. The cascade tries the next rule only when the current rule cannot resolve a match.
+
+### Engineered features
+
+| Group | Count | Signals and purpose in the poster experiments |
+| --- | ---: | --- |
+| Title | 6 | Levenshtein, token sort, token set, Jaccard, exact equality, relative length gap capture spelling, order, overlap, and mismatch |
+| Authors | 3 | Surname Jaccard, first-author match, any-author match handle partial author lists |
+| Year | 3 | Absolute gap, exact match, missing flag handle publication timing and absent metadata |
+| DOI | 1 | Same `+1`, different `−1`, missing `0` supplies an identifier signal |
+| Context | 1 | Citation frequency describes the document, but is constant within a query |
+
+These are **reported experiment encodings**. The poster encodes missing year gap as `99` and exact-year match as `−1`. Check the selected implementation before reusing its feature matrix, as preparation code on `main` handles missing years differently.
+
+## Results
+
+All figures and numbers below come from the [research poster](figures/poster.pdf). They describe reported runs rather than a fresh execution of this checkout. Click any chart to view it at full size.
+
+### M1 · Coverage and storage
+
+| Metric | Reported result |
+| --- | ---: |
+| Metadata coverage | 25,000 / 25,000 publications |
+| Publications with source | 23,695 / 25,000 (94.78%) |
+| Versions / versions with source | 34,557 / 32,825 |
+| Semantic Scholar success | 24,982 / 25,000 (99.928%) |
+| References with / without arXiv IDs | 452,656 / 455,200 |
+| Estimated raw → filtered source | 140.05 → 4.59 GiB |
+| Source storage reduction | 96.72% |
+| Compressed arXiv + S2 corpus | 2.70 GiB |
+
+<table>
+  <tr>
+    <td width="50%" align="center"><a href="figures/m1_storage_efficiency.png"><img src="figures/m1_storage_efficiency.png" width="100%" alt="Estimated raw, filtered, and compressed source storage"></a><br><b>Source storage efficiency</b></td>
+    <td width="50%" align="center"><a href="figures/m1_reference_coverage.png"><img src="figures/m1_reference_coverage.png" width="100%" alt="References with and without arXiv IDs across five ranges"></a><br><b>Reference coverage by range</b></td>
+  </tr>
+</table>
+
+Filtering retains 3.28% of estimated uncompressed source volume. The raw estimate uses 52 sampled versions, with a 95% interval of 130.29–160.27 GiB. Roughly half the references lack arXiv IDs, motivating a separate candidate-expansion experiment.
+
+### M2 · Parsing and deduplication
+
+Revision 14 parsed **32,645 / 34,560 version records (94.46%)**, with 1,734 empty, 178 partial, and 3 failed records. Nonempty parsing success is **99.45%**.
+
+| Output | Before deduplication | After deduplication | Reduction |
+| --- | ---: | ---: | ---: |
+| Elements | 21,134,579 | 16,080,494 | 23.91% |
+| BibTeX entries | 1,297,853 | 956,831 | 26.28% |
+| Hierarchy edges | — | 20,873,406 | — |
+
+<table>
+  <tr>
+    <td width="50%" align="center"><a href="figures/m2_deduplication_by_range.png"><img src="figures/m2_deduplication_by_range.png" width="100%" alt="Element and BibTeX deduplication across five ranges"></a><br><b>M2 · Deduplication by range</b></td>
+    <td width="50%" align="center"><a href="figures/m3_feature_distribution_range5.png"><img src="figures/m3_feature_distribution_range5.png" width="100%" alt="Title and author feature distributions for positive and negative pairs in Range 5"></a><br><b>M3 · Feature distributions, Range 5</b></td>
+  </tr>
+</table>
+
+Deduplication removes **5,054,085 elements** and **341,022 BibTeX entries**. All ranges passed structural QA, while 9,336 flagged records require semantic review. M2 has three more version records than M1, so these totals remain separate.
+
+### M3 · Ranking and controlled stress tests
+
+P1 contains **18,642 publications**, **796,176 queries**, and **23,513,336 pairs**. Each holdout includes five manual and five automatic papers, one of each per range, using seed 42.
+
+| Split | Publications | Queries | Pairs | Known matched queries evaluated |
+| --- | ---: | ---: | ---: | ---: |
+| Train | 18,622 | 795,314 | 23,431,963 | — |
+| Validation | 10 | 462 | 39,134 | 315 |
+| Test | 10 | 400 | 42,239 | 245 |
+
+**MRR@5** averages reciprocal rank over known, in-pool matches. Ranks beyond five score zero. GT-null queries are excluded in the poster protocol. These values measure conditional ranking quality rather than corpus-wide accuracy or no-match detection.
+
+| Model | P1 Valid | P1 Test | P2 Valid | P2 Test | P3 Valid | P3 Test |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| B1 · Title Levenshtein | 0.9043 | 0.9959 | 0.7953 | 0.8935 | 0.9043 | 0.9959 |
+| B2 · Weighted title + author + year | 0.9151 | 1.0000 | 0.9164 | 0.9932 | 0.9149 | 0.9973 |
+| LR14 · Logistic Regression | **1.0000** | **1.0000** | 0.9984 | **1.0000** | **1.0000** | **1.0000** |
+| LightGBM14 | **1.0000** | **1.0000** | **1.0000** | **1.0000** | **1.0000** | **1.0000** |
+
+- **P1 · Original:** arXiv-only candidates. B1 uses title Levenshtein. B2 uses `0.7 × title + 0.2 × author Jaccard + 0.1 × exact year`. LR14 standardizes with Train statistics and uses LBFGS, up to 1,000 iterations. LightGBM uses 300 trees, learning rate 0.05, 31 leaves, minimum child samples 100, and L2=1. Both use seed 42 and no class weighting.
+- **P2 · Metadata masking:** mask one field group in 50.01% of queries and retrain with fixed labels, pools, and split. On 123 affected validation matches, retraining recovers **+0.0081 LR MRR** and **+0.0163 LightGBM MRR** compared with frozen P1 models.
+- **P3 · Expanded pool:** freeze P1 models and append unverified same-paper S2 candidates after alias checks. Pair counts increase **67.5% on Validation** and **57.4% on Test**. Both learned models preserve rank 1 for all **560 known arXiv matches**. Added candidates are not verified negatives.
+
+<table>
+  <tr>
+    <td width="50%" align="center"><a href="figures/m3_three_pipeline_mrr.png"><img src="figures/m3_three_pipeline_mrr.png" width="100%" alt="Validation and Test MRR at five across P1, P2, and P3"></a><br><b>MRR@5 across three experiments</b></td>
+    <td width="50%" align="center"><a href="figures/m3_metadata_masking_cross_inference.png"><img src="figures/m3_metadata_masking_cross_inference.png" width="100%" alt="Original, frozen, and retrained scores on 123 affected validation matches"></a><br><b>Metadata masking and retraining</b></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><a href="figures/m3_expanded_candidate_pool.png"><img src="figures/m3_expanded_candidate_pool.png" width="100%" alt="Expanded candidate sizes and queries with rank losses"></a><br><b>Candidate expansion and rank losses</b></td>
+    <td width="50%" align="center"><a href="figures/poster.pdf"><img src="figures/poster_preview.png" width="48%" alt="Research poster overview, click to open the full PDF"></a><br><b>Full research poster · Open PDF</b></td>
+  </tr>
+</table>
+
+The learned models improve P1 validation MRR by 0.0849 over B2, with a gain of 0.1783 on the manual subset. Heuristic labels share model signals, two Test papers were previously evaluated, and P2 raw DOI replay is limited. P2 and P3 test controlled shifts rather than generalization to arbitrary corpora. **Only P1 supplies official predictions.**
+
+## Quick start
+
+Use **Python 3.10+** and run commands from the repository root.
 
 ```bash
+git clone https://github.com/tuandatedu/arXir_project.git
+cd arXir_project
 python -m venv .venv
-# Windows PowerShell: .venv\Scripts\Activate.ps1
-# macOS/Linux: source .venv/bin/activate
+```
+
+Activate the environment for your shell.
+
+```powershell
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+```
+
+```bash
+# macOS / Linux
+source .venv/bin/activate
+```
+
+```bash
 python -m pip install -r src/requirements.txt
 ```
 
-Nếu chỉ chạy M2, có thể cài `python -m pip install -r src/m2_parsing/requirements.txt`.
-Key Semantic Scholar có thể đặt trong biến môi trường `S2_API_KEY` khi chạy M1.
-Không đưa key, `assigned_ids.txt` hay dữ liệu chạy vào Git.
+| Stage | Entry point | Guide |
+| --- | --- | --- |
+| M1 · Crawling | [M1 notebook](notebooks/m1/M1.ipynb), [S2 notebook](notebooks/m1/colab_s2_references.ipynb) | [Crawler guide](src/m1_crawling/README.md) |
+| M2 · Parsing | [M2 notebook](notebooks/m2/M2.ipynb), set `RANGES` and checkpoint paths | [Parser guide](src/m2_parsing/README.md) |
+| M3 · Data preparation | [M3 notebook](notebooks/m3/M3_matching.ipynb), `prepare_dataset` | [Matching guide](src/m3_matching/MATCHING_M3.md) |
+| M3 · Pipeline 1 (Original) | `run_m3_pipeline1_original.ps1`, `python -m src.m3_matching.ml_original` | [Pipeline 1 guide](docs/m3_pipeline1_original/README.md) |
+| M3 · Pipeline 2 (Masking) | `run_m3_pipeline2_masking.ps1`, `python -m src.m3_matching.ml_masking` | [Pipeline 2 guide](docs/m3_pipeline2_masking/README.md) |
 
-## Môi trường
+For M1, keep assigned IDs in a local UTF-8 file, one ID per line, and configure `S2_API_KEY` if available. Follow the crawler guide for checkpoints and recovery. M2 requires access to selected M1 checkpoints and records papers without LaTeX as empty.
 
-Code ML dùng Python **3.11+**; môi trường kiểm thử ngày 30/11/2026 là
-**CPython 3.13.16 / Windows x64**. Dùng đúng phiên bản thư viện khi nạp model
-đã lưu. File pin dưới đây ghi môi trường kiểm thử hiện tại, không khẳng định
-mọi run lịch sử đều được huấn luyện với cùng toàn bộ phiên bản đó.
+Try the implemented M3 preparation workflow on sample data:
+
+```bash
+python -m src.m3_matching.prepare_dataset --demo
+```
+
+**Status on the merged M3 branch:** M3 cleaning, labeling, feature extraction, pair preparation, and publication-disjoint splitting are implemented, together with two ML pipelines: **Pipeline 1** (`ml_original/`, LR14 + LightGBM14 on the original pool) and **Pipeline 2** (`ml_masking/`, metadata masking with the same split). The older `ml/` (LR13 V2) and `ml_v3/` code is kept as historical reference. `src/m3_matching/run_m3` remains a legacy stub and is **not** the ML entry point; use the Pipeline 1/2 runners below.
+
+## M3 pipelines
+
+Both pipelines share the frozen publication split (`configs/m3_ml/`), the five Range `dataset_pairs.parquet` inputs, and the same 14 features (`doi_match`, title, author, year, citation count). Holdouts are publication-disjoint, and MRR@5 is averaged over known in-pool matches.
+
+| Pipeline | Code and runner | Role |
+| --- | --- | --- |
+| Pipeline 1 · Original | `src/m3_matching/ml_original/`, `run_m3_pipeline1_original.ps1` | LR14 (primary) and LightGBM14 on the unmodified candidate pool |
+| Pipeline 2 · Metadata masking | `src/m3_matching/ml_masking/`, `run_m3_pipeline2_masking.ps1` | Masks ~50% of query metadata with a seeded SHA-256 rule and retrains LR14/LightGBM14 on the same split |
+| Legacy · LR13 V2 | `src/m3_matching/ml/`, `run_m3_ml.ps1` | Historical 13-feature LR13 pipeline kept only for reconciliation |
+| Legacy · V3 | `src/m3_matching/ml_v3/` | Historical experiments, not an entry point |
+
+Environment (Windows x64, CPython 3.13):
 
 ```powershell
 py -3.13 -m venv .venv
-# Chỉ ML/evaluation từ pair datasets có sẵn:
-.\.venv\Scripts\python.exe -m pip install -r requirements-m3-ml.txt
-# Để khớp môi trường kiểm thử hiện tại trên Python 3.13:
-# .\.venv\Scripts\python.exe -m pip install -r requirements-m3-ml-tested.txt
+$py = '.\.venv\Scripts\python.exe'
+& $py -m pip install -r src/requirements.txt -r requirements-m3-ml.txt
+& $py -m pip install rapidfuzz==3.14.6 threadpoolctl==3.8.0
 ```
 
-Nếu làm cả M1/M2 và phần chuẩn bị dữ liệu M3:
+Pipeline 1 inputs live in `data/m3/pipeline1_original_inputs_20261204/` (five `range_N` folders, `drive_sources.json`, `automatic_publications.json`, and a verified `source_audit*.json`); Pipeline 2 metadata lives in `data/m3/pipeline2_masking_metadata_20261204/`. Both runners accept `check`, `prepare`, `train`, `test`, `export`, `audit`, and `all`, and stop at the first failed gate.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r src/requirements.txt -r requirements-m3-ml.txt
+# Pipeline 1 — Original
+.\run_m3_pipeline1_original.ps1 -Phase check -InputDir data/m3/pipeline1_original_inputs_20261204 -SourceAudit <source_audit.json>
+.\run_m3_pipeline1_original.ps1 -Phase all -InputDir data/m3/pipeline1_original_inputs_20261204 -SourceAudit <source_audit.json> -RunDir outputs/m3_ml_original/<RunId>
+
+# Pipeline 2 — Metadata masking (uses the frozen Pipeline 1 run as baseline)
+.\run_m3_pipeline2_masking.ps1 -Phase check -InputDir data/m3/pipeline1_original_inputs_20261204 -MetadataDir data/m3/pipeline2_masking_metadata_20261204 -BaselineRun outputs/m3_ml_original/<RunId> -Policy configs/m3_pipeline2_masking/masking_policy.json -Report <preflight.json>
+.\run_m3_pipeline2_masking.ps1 -Phase all -InputDir data/m3/pipeline1_original_inputs_20261204 -MetadataDir data/m3/pipeline2_masking_metadata_20261204 -BaselineRun outputs/m3_ml_original/<RunId> -Policy configs/m3_pipeline2_masking/masking_policy.json -Report <preflight.json> -RunDir outputs/m3_ml_masking/<RunId>
 ```
 
-ML cần NumPy, pandas, PyArrow, scikit-learn, joblib và LightGBM 4.7.0;
-pytest phục vụ kiểm thử. Runner tự ưu tiên `.venv\Scripts\python.exe`, không
-bắt buộc activate. Nếu máy chặn `.ps1`, có thể dùng `powershell.exe -NoProfile
--ExecutionPolicy Bypass -File ...` cho riêng tiến trình chạy, không đổi policy
-của hệ thống. Không commit API keys, dữ liệu, model `.joblib` hoặc `outputs/`.
+`check` verifies the five input SHA-256 values against `configs/m3_ml/split_manifest.json` before any output is written; never edit a hash to accept a different file. Do not use per-Range splits for either pipeline. See the [workspace map](docs/m3_pipeline_index.md) for ownership and artifact locations.
 
-## Cấu trúc và input
+## Repository layout
 
 ```text
-src/{common,m1_crawling,m2_parsing,m3_matching}/  # phần của các thành viên
-src/m3_matching/ml/                            # Prepare, Train/Validate, Test/Export, Audit
-configs/m3_ml/                                 # CSV split + manifest SHA256 bất biến
-docs/m3_ml/                                    # hướng dẫn ML chính thức
-docs/huggingface/                              # checklist cho thành viên xuất bản
-submission/m3_ml/                              # một bộ kết quả chính thức; Parquet/model local-only
-data/m3/inputs/range_{1..5}/dataset_pairs.parquet # năm input được cung cấp riêng
-outputs/m3_ml/<RunId>/                          # output khi tái lập, không có trong Git
+arXir_project/
+├── src/
+│   ├── common/              Shared configuration and schemas
+│   ├── m1_crawling/         Acquisition, checkpoints, recovery, references
+│   ├── m2_parsing/          LaTeX parsing, hierarchy, deduplication
+│   ├── m3_matching/         Cleaning, labels, features, pair datasets, audit
+│   │   ├── ml_original/     Pipeline 1 · Original LR14/LightGBM14
+│   │   ├── ml_masking/      Pipeline 2 · Metadata masking
+│   │   ├── ml/              Legacy LR13 V2 ML and evaluation
+│   │   └── ml_v3/           Legacy V3 experiments
+│   └── requirements.txt
+├── configs/                 Frozen splits, manifests, and masking policy
+├── run_m3_pipeline1_original.ps1
+├── run_m3_pipeline2_masking.ps1
+├── run_m3_ml.ps1            Legacy LR13 V2 runner
+├── notebooks/               M1, M2, and M3 workflows
+├── docs/                    Milestone, pipeline, and dataset documentation
+├── tests/                   Automated checks
+├── figures/                 Charts, original diagrams, and poster
+└── data/                    Local datasets and checkpoints, ignored by Git
 ```
 
-M1/M2 tạo `papers`, `references`, `elements`, `hierarchy`, `bibtex`;
-thành viên M3 dữ liệu tạo nhãn và pair features. Input ML là **năm file đầy đủ
-`dataset_pairs.parquet`**, không dùng năm `train_pairs.parquet` của các split cũ.
-Link nguồn, kích thước và SHA256 nằm trong
-[manifest](configs/m3_ml/split_manifest.json).
-Các đường dẫn Windows trong manifest là lịch sử của máy chạy; trên máy khác
-đặt file cùng nội dung vào cấu trúc trên. Không sửa hash để chấp nhận file khác.
+M2 writes `elements.jsonl`, `hierarchy.jsonl`, `bibtex.jsonl`, and `metrics_m2.json`. M3 preparation produces Train, Validation, Test, and combined pair Parquet files. The reported final dataset contains `papers`, `references`, `elements`, `hierarchy`, `bibtex`, and `predictions`. Keep checkpoints, credentials, and local assigned-ID files out of Git.
 
-### Phân tích dữ liệu M3 (README/poster)
+## Validation
 
-Notebook [`notebooks/m3/M3_matching.ipynb`](notebooks/m3/M3_matching.ipynb) sinh các biểu đồ
-phân tích vào `prepared_dataset_<RUN_ID>/`: `label_balance.png`, `manual_match_per_paper.png`,
-`auto_rule_counts.png`, `poster_feature_distribution.png` (14 feature), `feature_correlation.png`,
-`missing_metadata.png`, `global5_label_balance.png`. Quota manual tính theo **cặp match in-pool**
-(≥5 paper, mỗi paper ≥20; GT ngoài candidate pool không tính; `no_match`/`unknown` không tính).
-`unknown.parquet` tách riêng entry chưa xác định reference (không vào train/valid/test);
-`auto_abstentions.parquet` tách các entry `auto_no_match` (heuristic abstention) để audit;
-`dataset_report.json` giữ số liệu kiểm toán, `manifest.json` + `schema.json` khóa input/label/output.
-`generate_training_dataset` ghi pairs **theo từng publication** (streaming Parquet) và stream
-`elements.jsonl` từ ZIP, nên RAM thấp khi mở rộng candidate pool. Pipeline ghi staging ở local
-(`--staging-dir`, nên dùng `/content/...` trên Colab), verify hash rồi mới copy/rename sang Drive;
-mặc định **không ghi đè** snapshot cũ (`--overwrite` để thay, có backup + lock).
-`dataset_report.json` ghi hash bibtex/references/raw DOI/elements và labels trước/sau.
-Biến thể thực nghiệm: `python -m src.m3_matching.weak_negative` (drop/downweight weak negatives)
-và `create_doi_ablation_variant` (zero `doi_match`); audit độc lập:
-`python -m src.m3_matching.audit_snapshot`.
-Chi tiết: [hướng dẫn matching](src/m3_matching/MATCHING_M3.md).
+Install the ML extras first, then always invoke pytest through the interpreter (`python -m pytest`, not the bare `pytest` script) so `src` is importable:
 
-## Chạy thực tế theo thứ tự
-
-1. Thành viên M1 chạy workflow arXiv/S2 trong README M1, bàn giao source và bảng
-   metadata. Với danh sách ID cục bộ, CLI nhận file UTF-8 có một arXiv ID mỗi dòng:
-
-   ```powershell
-   .\.venv\Scripts\python.exe -m src.m1_crawling.run_m1 --ids assigned_ids.txt
-   ```
-
-   `run_arxiv_only --help` là CLI crawler thực có; không đồng nhất
-   crawler arXiv với việc đã chạy cả Semantic Scholar.
-2. Thành viên M2 đặt checkpoint/tables đúng cấu trúc và dùng CLI thật:
-
-   ```powershell
-   .\.venv\Scripts\python.exe -m src.m2_parsing.run_m2 --init-layout
-   .\.venv\Scripts\python.exe -m src.m2_parsing.run_m2 --ranges all --workers 2 --resume --require-references
-   ```
-
-   Hoặc dùng [notebook M2](notebooks/m2/M2.ipynb): notebook tự tải code M2 từ
-   GitHub vào Colab. Đổi `RANGES` rồi chạy các cell; tài khoản Google cần có
-   quyền đọc checkpoint M1 của các range đã chọn. Bài hoặc phiên bản không có
-   LaTeX được ghi nhận là empty và bỏ qua phần chuẩn hóa.
-
-3. Thành viên M3 dữ liệu dùng [notebook M3](notebooks/m3/M3_matching.ipynb)
-   để chuẩn bị nhãn và 14 features. ML tiếp nhận năm pair datasets đã khóa,
-   giữ nguyên GT và pool.
-4. Kiểm tra nguồn, rồi chạy từng phase ML với **một RunId mới**:
-
-   ```powershell
-   .\run_m3_ml.ps1 -Phase check
-   .\run_m3_ml.ps1 -Phase all -RunId run_01 -DryRun
-   # Những lệnh sau thực sự tạo dữ liệu/train/evaluate; chỉ chạy khi cần tái lập:
-   .\run_m3_ml.ps1 -Phase prepare -RunId run_01
-   .\run_m3_ml.ps1 -Phase train   -RunId run_01
-   .\run_m3_ml.ps1 -Phase test    -RunId run_01
-   .\run_m3_ml.ps1 -Phase export  -RunId run_01
-   .\run_m3_ml.ps1 -Phase audit   -RunId run_01
-   ```
-
-`train` gồm cả Validation và B1/B2 comparison; `test` kiểm model lock trước
-khi đánh giá. `all` tương đương năm phase cuối, **không chạy freeze**, và từ chối
-nếu bất kỳ output tương ứng đã tồn tại. Mặc định không truyền phase chỉ chạy
-`check`, không train. Config đã có trong Git; công cụ khởi tạo snapshot không phải phase vận hành. Tái lập bằng Prepare từ năm input đúng hash và split đã khóa.
-Xem README Milestone 3 và tài liệu kỹ thuật được dẫn từ đó để gọi trực tiếp
-từng Python module.
-
-**Không dùng `src.m3_matching.run_m3` làm entrypoint ML:** module đó và exporter
-Hugging Face tổng thể vẫn có stub. Hướng dẫn cũ trong tài liệu thành viên không
-thay cho runner M3 Machine Learning & Evaluation này.
-
-## MRR@5 chính thức và kết quả V2 lưu trữ
-
-MRR@5 của run mới lấy trung bình trên các query `(arxiv_id, citation_key)`
-có đúng một cặp dương và GT trong candidate pool. Match hạng 1–5 nhận
-`1/rank`, match hạng 6 trở đi nhận 0. Query không có match hợp lệ được loại
-khỏi mẫu số. Nếu không có match nào thì kết quả là `null`. [QA Milestone 3, STT 4](https://docs.google.com/spreadsheets/d/11UDWf52DitCDrV386WkYK0ZySqTGQSCRnEwQ37u9uyQ/edit?gid=1061532440&range=A5:C5)
-
-Số liệu dưới đây giữ nguyên theo quy ước cũ của [run V2 đã khóa](submission/m3_ml/).
-Chúng là bằng chứng lịch sử và chưa được tính lại theo STT 4.
-
-| Hạng mục | Kết quả |
-| --- | --- |
-| Training | 23.392.306 pairs, 795.423 queries |
-| Predictions | 795.725 queries trên Train/Valid/Test |
-| Validation, 248 queries | B1 0.582661; B2 0.585685; LR13 **0.588710**; LightGBM13 0.586694 |
-| Test, LR13 chính | **MRR@5 0.833333**, 54 queries |
-| Handoff audit | PASS; schema 9 cột, hash và query counts đã được kiểm |
-
-LR13 đạt MRR@5 cao nhất trên Validation (**0.588710**). Theo
-[Test JSON](submission/m3_ml/test_metrics.json), B1, B2, LR13
-và LightGBM13 đều đạt **0.833333** trên Test; vì vậy chưa có bằng chứng LR13
-vượt baseline trên Test.
-
-LR13 được chọn trước Test. Nhãn tự động có thể dựa vào DOI/title/
-author/year; bỏ feature `doi_match` không tự loại hết bias của nhãn.
-
-**Giới hạn bắt buộc công khai:** 120 Train publications chưa xác minh provenance
-nguồn nhãn với map trước; Test publications đã từng xuất hiện trong V1 lịch sử,
-nên Test không phải blind holdout hoàn toàn mới. Statement nhân số publication
-manual/auto holdout theo số thành viên `k`; split này giữ 1 manual +
-1 auto mỗi holdout, tương ứng `k=1`. Nhóm phải xác nhận phạm vi chấm `k` trước
-nộp, không tự đổi split đã khóa trong đợt chuẩn hóa này.
-
-## Kiểm thử
-
-```powershell
-python -m pip install pytest
+```bash
+python -m pip install -r requirements-m3-ml.txt
 python -m pytest -q tests
 ```
 
-Có thể chạy riêng M2 bằng `python -m pytest -q tests/test_m2_*.py` trên shell
-hỗ trợ mở rộng wildcard, hoặc chọn các file kiểm thử cụ thể. Riêng phần ML:
+Focused checks:
 
-```powershell
-.\.venv\Scripts\python.exe -B -m pytest tests/test_m3_ml_metrics.py tests/test_m3_ml_contract.py -q -p no:cacheprovider
-.\.venv\Scripts\python.exe -m src.m3_matching.ml.prepare --help
+```bash
+python -m pytest -q tests/test_m3_matching.py      # data prep, labels, features, recovery
+python -m pytest -q tests/test_m3_ml_contract.py   # tiny synthetic end-to-end ML pipeline
+python -m pytest -q tests/test_m3_original_pipeline.py tests/test_official_mrr.py  # Pipeline 1 and MRR@5 contract
 ```
 
-Tests dùng dữ liệu giả lập cho hashing, split, labels, stable ranking, Top-5 và
-schema; không fit model đầy đủ hoặc tính lại Test thật. `check` kiểm cả năm
-SHA256 **trước khi Prepare tạo output**. Byte CSV split được bảo toàn qua Git
-bằng `.gitattributes`, kể cả trên Linux.
+`test_m3_ml_contract.py` builds a tiny five-Range snapshot on the fly and exercises prepare, split, streaming export, model-lock, audit, and dry-run without fitting full models or scoring the real Test set. Automated checks complement structural QA and semantic review of actual data; reported experiment metrics are documented in the poster and report.
 
-## Bàn giao
+## Team and datasets
 
-Đầu ra bàn giao chính là `submission/m3_ml/predictions.parquet`, cùng evidence
-đã khóa. Outputs tại `outputs/m3_ml/<RunId>/` chỉ dành cho tái lập; không thay
-thế bộ kết quả chính thức. Schema và cách tái lập được trình bày trong README
-Milestone 3 ở bảng phân công trên.
-[MERGE_READINESS.md](MERGE_READINESS.md) ghi KEEP/ARCHIVE/DELETE, tests và việc
-phối hợp Hugging Face. Nhánh này **chưa merge vào main**, chưa tuyên bố dataset
-đã publish. Thử nghiệm nghiên cứu được lưu ZIP ngoài repository;
-[provenance](submission/m3_ml/provenance.json) công khai việc Test đã từng được
-xem. Bộ bàn giao hiện tại nằm trong `submission/m3_ml/`, không gồm các ZIP cũ.
+| Member | Student ID | Hugging Face dataset |
+| --- | --- | --- |
+| Bùi Minh Đức | 21127596 | [MinDuc2412/21127596](https://huggingface.co/datasets/MinDuc2412/21127596) |
+| Võ Tấn An | 24127318 | [torusama/24127318-group-6](https://huggingface.co/datasets/torusama/24127318-group-6) |
+| Nguyễn Phạm Tuấn Đạt | 24127342 | [juanedas/24127342](https://huggingface.co/datasets/juanedas/24127342) |
+| Huỳnh Đức Dương | 24127348 | [Duong-Huynh/24127348](https://huggingface.co/datasets/Duong-Huynh/24127348) |
+| Trần Quốc Hiếu | 24127372 | [tranquochieu131006/24127372](https://huggingface.co/datasets/tranquochieu131006/24127372) |
+
+Built for Introduction to Data Science at the Faculty of Information Technology, University of Science, VNU-HCM.
