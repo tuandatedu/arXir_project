@@ -1,0 +1,20 @@
+{
+  "protocol": "M3_EXPANDED_FIXED_ARXIV_GT_VALID_PILOT_V1",
+  "gate_a_sha256": "6ec95850ba4af6bb991cce5708ed539d63ca49a2ab7e56c2707d1dd968270b9f",
+  "p1_model_lock_sha256": "9b4e138724047fe448351be95d43917e556359d471515b08c18d5f5f0e0f0d8c",
+  "split_sha256": "2d78753932b545455c73f0e800714ebd23524eae0367899d9491707d37ce9524",
+  "partition": "valid",
+  "query_count": 315,
+  "sources": {"manual": 150, "auto": 165},
+  "candidate_id_namespace": ["arxiv:", "s2:"],
+  "candidate_order": "freeze P1 order, then append lexically sorted S2 paper IDs",
+  "s2_label": null,
+  "alias_policy": {
+    "scope": "same citing publication",
+    "exclude_any_arxiv_claim_or_known_s2_alias": true,
+    "quarantine_shared_doi_or_exact_normalized_title": true,
+    "near_title_similarity": 0.95,
+    "near_title_min_chars": 18,
+    "near_title_requires_same_first_author_and_year": true
+  }
+}
