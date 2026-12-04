@@ -48,6 +48,7 @@ MyDrive/
         └── prepared_dataset/
             ├── dataset_pairs.parquet
             ├── unknown.parquet
+            ├── auto_abstentions.parquet
             ├── train_pairs.parquet
             ├── valid_pairs.parquet
             ├── test_pairs.parquet
@@ -191,6 +192,11 @@ Với mỗi cặp (BibTeX entry, Reference), tính 14 features:
 ```
 Khi train chỉ dùng 14 features + `label`; bỏ các cột định danh/groundtruth để tránh leakage.
 
+**Streaming (RAM thấp):** pairs được sinh và ghi **theo từng publication** bằng
+`pyarrow.parquet.ParquetWriter` cho `dataset_pairs` + `train/valid/test_pairs`;
+`elements.jsonl` trong ZIP M2 được **stream từng dòng** để tính `cite_count`.
+Không giữ toàn bộ pairs/elements trong RAM — an toàn khi mở rộng candidate pool.
+
 ---
 
 ## 6. Chia Split (Train/Valid/Test)
@@ -222,12 +228,13 @@ Các cell `cell-m3-analysis-*` trong notebook sinh biểu đồ vào `prepared_d
 | Cân bằng nhãn | `label_balance.png` | Positive/negative, phân tích mất cân bằng |
 | Match/paper manual | `manual_match_per_paper.png` | Kiểm tra quota ≥20 cặp match/bài |
 | Rule counts | `auto_rule_counts.png` | Số entry theo luật auto (explicit/doi/title/fuzzy) |
-| Distribution 14 feature | `poster_feature_distribution_all14.png` | Feature phân biệt match vs no-match |
+| Distribution 14 feature | `poster_feature_distribution.png` | Feature phân biệt match vs no-match |
 | Feature correlation | `feature_correlation.png` | Tương quan/đa cộng tuyến giữa feature |
 | Missing metadata | `missing_metadata.png` | Tỷ lệ thiếu title/author/year/DOI |
 | Global5 V2 balance | `global5_label_balance.png` | Positive/negative của 5 range |
 
 `dataset_report.json` giữ số liệu gốc (query counts, candidate coverage, pairs) để kiểm toán.
+`unknown.parquet` tách entry chưa xác định reference; `auto_abstentions.parquet` tách entry `auto_no_match` (heuristic abstention) kèm `null_reason` — **không** coi là negative đã xác nhận.
 
 ---
 
@@ -270,12 +277,12 @@ M3/range_{RANGE_ID}/prepared_dataset/
 ├── test_pairs.parquet     ← Dữ liệu đánh giá MRR@5 (~20%)
 ├── dataset_pairs.parquet  ← Toàn bộ dữ liệu
 ├── unknown.parquet        ← Entry chưa xác định reference (tách riêng, dùng sau)
+├── auto_abstentions.parquet ← Entry auto_no_match (heuristic abstention, audit)
 ├── dataset_report.json    ← Báo cáo thống kê/kiểm toán
 ├── label_balance.png
 ├── manual_match_per_paper.png
 ├── auto_rule_counts.png
 ├── poster_feature_distribution.png
-├── poster_feature_distribution_all14.png
 ├── feature_correlation.png
 ├── missing_metadata.png
 └── global5_label_balance.png
@@ -285,20 +292,22 @@ M3/range_{RANGE_ID}/prepared_dataset/
 
 ## Notebook Workflow (từng Cell)
 
-File notebook: `notebooks/m3/M3_matching.ipynb` (32 cells)
+File notebook: `notebooks/m3/M3_matching.ipynb` (31 cells)
 
-| Cell | Nội dung | Input | Output |
-|------|---------|-------|--------|
-| 1-2 | Setup: clone repo, cài dependencies, chạy unit tests | GitHub branch | ✅ Tests pass |
-| 3-4 | Mount Google Drive, cấu hình đường dẫn | Drive + `RANGE_ID` | Paths ready |
-| 5 | Load M1 + M2 → `tables/` | Drive folders + M2 ZIP | `bibtex.json`, `references.json` (`elements.jsonl` đọc trong ZIP) |
-| 6 | Export CSV templates (5 papers) | BibTeX + References | `labels/manual/*.csv` (chờ tick) |
-| 7 | **MANUAL WORK:** Fill `groundtruth_arxiv_id` + import CSV | CSV (bạn sửa) | `labels/manual/*.json` |
-| 8 | **AUTO:** Run pipeline | Labels + tables | `train/valid/test_pairs.parquet` |
-| 9 | Visualization: feature distribution | Parquet files | PNG charts |
-| 10 | Summary: deliverables checklist | All files | ✅ Done |
+| Cell (0-based) | Nội dung | Output |
+|------|---------|--------|
+| 0–4 | Setup: clone repo, cài deps, mount Drive | Môi trường sẵn sàng |
+| 5–8 | Cấu hình `RANGE_ID` + đường dẫn M1/M2/M3 | `TABLES_DIR`, `LABELS_DIR`, `PREPARED_DIR` |
+| 9–10 | Nạp `bibtex.json` + `references.json` | tables |
+| 11–13 | Export CSV template + **import nhãn manual** | `labels/manual/*.json` |
+| 14–15 | `run_preparation_pipeline`: auto label, quota, split, **pairs streaming** | `dataset/train/valid/test_pairs.parquet`, `unknown.parquet`, `auto_abstentions.parquet`, `dataset_report.json` |
+| 16–17 | Vẽ phân bố **14 feature** | `poster_feature_distribution.png` |
+| 18–24 | Phân tích: label balance, match/paper, missing metadata, correlation, rule counts, Global5 | `label_balance.png`, `manual_match_per_paper.png`, `missing_metadata.png`, `feature_correlation.png`, `auto_rule_counts.png`, `global5_label_balance.png` |
+| 25 | Kiểm tra file output | PASS/MISSING |
+| 26 | Checklist bàn giao | — |
+| 27–30 | Thống kê 14 feature + phân bổ manual/auto + tóm tắt poster | Bảng in ra |
 
-**⏳ Chỉ cần bạn làm Cell 7:** Tick checkbox → Code làm phần còn lại
+**Lưu ý:** phần manual labeling nằm ở cell 11–13; phần còn lại chạy tự động.
 
 ---
 

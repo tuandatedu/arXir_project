@@ -884,7 +884,8 @@ def validate_label_quota(
     # Check manual publication quota.
     # --------------------------------------------------------
 
-    n_manual = len(manual_papers)
+    # Đếm TẤT CẢ paper manual (kể cả 0 match) để không bỏ sót khỏi quota.
+    n_manual = len(manual_ids)
 
     min_manual_required = MIN_MANUAL_PUBLICATIONS * k
 
@@ -898,7 +899,8 @@ def validate_label_quota(
     # Check minimum manual entries per publication.
     # --------------------------------------------------------
 
-    for arxiv_id, count in manual_papers.items():
+    for arxiv_id in sorted(manual_ids):
+        count = manual_papers.get(arxiv_id, 0)
         if count < MIN_LABELED_ENTRIES_PER_MANUAL_PAPER:
             raise ValueError(
                 f"Manual publication {arxiv_id} có {count} cặp match, "

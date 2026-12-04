@@ -15,9 +15,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from src.common.config import DATA_DIR, TABLES_DIR
+from src.common.config import TABLES_DIR
 from src.common.ids import normalize_arxiv_id
-from src.common.io import read_json, read_jsonl, write_parquet_shard
+from src.common.io import read_json, read_jsonl
 from src.m3_matching.cleaning import (
     prepare_bibtex_record,
     prepare_reference_record,
@@ -215,6 +215,23 @@ def build_paper_pairs(
     return pairs
 
 
+def _pair_schema():
+    """Schema cố định cho parquet pairs (streaming)."""
+    import pyarrow as pa
+
+    return pa.schema(
+        [
+            pa.field("arxiv_id", pa.string()),
+            pa.field("partition", pa.string()),
+            pa.field("citation_key", pa.string()),
+            pa.field("ref_arxiv_id", pa.string()),
+            pa.field("groundtruth_arxiv_id", pa.string()),
+            pa.field("label", pa.int64()),
+        ]
+        + [pa.field(name, pa.float64()) for name in feature_names()]
+    )
+
+
 def generate_training_dataset(
     labels: dict[str, list[dict[str, Any]]],
     partition_map: dict[str, Partition],
@@ -222,21 +239,18 @@ def generate_training_dataset(
     reference_records: list[dict[str, Any]] | None = None,
     output_dir: Path | None = None,
     element_records: list[dict[str, Any]] | None = None,
-) -> dict[str, list[dict[str, Any]]]:
-    """
-    Sinh toàn bộ tập dữ liệu cặp (pairs dataset) cho tất cả các bài báo trong partition_map.
-    Lưu thành:
-    - data/tables/dataset_pairs.parquet (toàn bộ)
-    - data/tables/train_pairs.parquet
-    - data/tables/valid_pairs.parquet
-    - data/tables/test_pairs.parquet
+) -> dict[str, Any]:
+    """Sinh pairs theo từng publication và ghi streaming ra Parquet.
 
-    ``element_records`` (M2 elements) là tùy chọn: nếu có, ``cite_count`` được đếm
-    từ các lệnh ``\\cite{...}`` trong toàn văn. Nếu không truyền, hàm tự đọc
-    ``elements.jsonl`` trong ``output_dir`` khi file tồn tại.
+    Không giữ toàn bộ pairs trong RAM. Trả về thống kê để build report:
+    ``{"counts": {split: {"positive","negative","total"}},
+       "pairs": {...}, "pair_query_keys": set[(arxiv_id, citation_key)]}``.
 
-    Trả về: {"train": [rows], "valid": [rows], "test": [rows]}
+    Lưu file (giống trước): dataset_pairs.parquet + train/valid/test_pairs.parquet.
     """
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
     output_dir = output_dir or TABLES_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -256,7 +270,6 @@ def generate_training_dataset(
 
     citation_contexts = build_citation_context_map(element_records)
 
-    # Gom nhóm theo arxiv_id
     bibs_by_paper: dict[str, list[dict[str, Any]]] = {}
     for b in bibtex_records:
         pid = b.get("arxiv_id")
@@ -269,35 +282,79 @@ def generate_training_dataset(
         if pid:
             refs_by_paper.setdefault(pid, []).append(r)
 
-    dataset_by_split: dict[str, list[dict[str, Any]]] = {
-        "train": [],
-        "valid": [],
-        "test": [],
+    schema = _pair_schema()
+    counts = {
+        name: {"positive": 0, "negative": 0, "total": 0}
+        for name in ("train", "valid", "test")
     }
+    pair_query_keys: set[tuple[str, str]] = set()
 
-    all_pairs: list[dict[str, Any]] = []
+    writers: dict[str, pq.ParquetWriter] = {}
+    dataset_writer = None
+    try:
+        for arxiv_id, partition in partition_map.items():
+            pairs = build_paper_pairs(
+                arxiv_id=arxiv_id,
+                bib_entries=bibs_by_paper.get(arxiv_id, []),
+                references=refs_by_paper.get(arxiv_id, []),
+                labels_for_paper=labels.get(arxiv_id, []),
+                partition=partition,
+                citation_context=citation_contexts.get(arxiv_id),
+            )
+            if not pairs:
+                continue
+            table = pa.Table.from_pylist(pairs, schema=schema)
+            if dataset_writer is None:
+                dataset_writer = pq.ParquetWriter(
+                    output_dir / "dataset_pairs.parquet",
+                    schema,
+                    compression="zstd",
+                )
+            dataset_writer.write_table(table)
 
-    for arxiv_id, partition in partition_map.items():
-        paper_labels = labels.get(arxiv_id, [])
-        paper_bibs = bibs_by_paper.get(arxiv_id, [])
-        paper_refs = refs_by_paper.get(arxiv_id, [])
+            writer = writers.get(partition)
+            if writer is None:
+                writer = pq.ParquetWriter(
+                    output_dir / f"{partition}_pairs.parquet",
+                    schema,
+                    compression="zstd",
+                )
+                writers[partition] = writer
+            writer.write_table(table)
 
-        pairs = build_paper_pairs(
-            arxiv_id=arxiv_id,
-            bib_entries=paper_bibs,
-            references=paper_refs,
-            labels_for_paper=paper_labels,
-            partition=partition,
-            citation_context=citation_contexts.get(arxiv_id),
+            for row in pairs:
+                pair_query_keys.add(
+                    (str(row["arxiv_id"]), str(row["citation_key"]))
+                )
+                counts[partition]["total"] += 1
+                if int(row["label"]) == 1:
+                    counts[partition]["positive"] += 1
+                else:
+                    counts[partition]["negative"] += 1
+            del pairs, table
+    finally:
+        if dataset_writer is not None:
+            dataset_writer.close()
+        for writer in writers.values():
+            writer.close()
+
+    empty_table = pa.Table.from_pylist([], schema=schema)
+    if dataset_writer is None:
+        pq.write_table(
+            empty_table,
+            output_dir / "dataset_pairs.parquet",
+            compression="zstd",
         )
+    for name in ("train", "valid", "test"):
+        if name not in writers:
+            pq.write_table(
+                empty_table,
+                output_dir / f"{name}_pairs.parquet",
+                compression="zstd",
+            )
 
-        dataset_by_split[partition].extend(pairs)
-        all_pairs.extend(pairs)
-
-    # Ghi ra các file Parquet để Người 2 sử dụng trực tiếp
-    # Always write all four shards, including valid empty partitions.
-    write_parquet_shard(output_dir / "dataset_pairs.parquet", all_pairs)
-    for part_name, part_rows in dataset_by_split.items():
-        write_parquet_shard(output_dir / f"{part_name}_pairs.parquet", part_rows)
-
-    return dataset_by_split
+    return {
+        "counts": counts,
+        "pairs": counts,
+        "pair_query_keys": pair_query_keys,
+    }

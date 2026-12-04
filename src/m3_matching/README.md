@@ -43,7 +43,10 @@ python -m src.m3_matching.run_m3
 | 5. Training pairs | `dataset.py` | `python -m src.m3_matching.prepare_dataset --demo` |
 | 6. Train/valid/test split | `split.py` | `split_publications(labels, k=...)` |
 
-Deliver to Person 2: `data/tables/{train,valid,test,dataset}_pairs.parquet`.
+Deliver to Person 2: `data/tables/{train,valid,test,dataset}_pairs.parquet`, cùng
+`unknown.parquet` (entry chưa xác định), `auto_abstentions.parquet` (entry `auto_no_match` để audit)
+và `dataset_report.json`. Pairs được sinh & ghi **theo từng publication** (streaming Parquet);
+`elements.jsonl` stream từ ZIP nên RAM thấp khi corpus lớn.
 
 ```bash
 python -m src.m3_matching.manual_tool --find-candidates
@@ -154,8 +157,10 @@ Nhóm dùng LLM / pretrained model sẽ bị chấm **tách** nhóm chỉ dùng 
 | --- | --- |
 | `auto_match_one` | Heuristic: DOI → title giống → fuzzy (rapidfuzz) + overlap author. Chỉ refs **cùng** paper. Trả `ref_arxiv_id` hoặc `None` |
 | `auto_label_publication` | Chạy matcher cho **mọi** bib entry của 1 paper |
+| `match_rule_one` | Trả `(ref_arxiv_id, rule)` — dùng cho rule counts |
+| `count_match_rules` | Đếm entry theo luật (explicit/doi/title/fuzzy/ambiguous/no_match), read-only |
 | `load_labels` / `save_labels` | json như trên |
-| `validate_label_quota` | Raise nếu thiếu 5 papers / 20 / 100 / 10% auto |
+| `validate_label_quota` | Raise nếu thiếu 5 papers / **20 cặp match**/paper / **100 cặp match** tổng / 10% auto; `no_match`/`unknown` không tính quota |
 
 ### `features.py` — bắt buộc giải thích từng feature (README + poster)
 

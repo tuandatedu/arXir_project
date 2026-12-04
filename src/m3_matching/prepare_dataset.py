@@ -18,6 +18,7 @@ Cách dùng:
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import logging
 import sys
@@ -239,17 +240,18 @@ def create_demo_data_if_missing(tables_dir: Path, labels_dir: Path, k: int = 1) 
     LOG.info("Đã tạo dữ liệu mẫu với %d bài báo, sẵn sàng chạy pipeline!", total_papers)
 
 
-def _read_elements_from_zip(zip_path: Path) -> tuple[list[dict[str, Any]], str]:
-    """Đọc elements.jsonl trực tiếp trong ZIP M2 (không giải nén ra đĩa)."""
+def _iter_elements_from_zip(zip_path: Path):
+    """Stream elements.jsonl trong ZIP M2 theo từng dòng (không giữ list)."""
     if not zip_path.exists():
-        return [], str(zip_path)
+        return
     with zipfile.ZipFile(zip_path) as zf:
         members = [n for n in zf.namelist() if Path(n).name == "elements.jsonl"]
         if not members:
-            return [], str(zip_path)
-        raw = zf.read(members[0]).decode("utf-8-sig")
-    records = [json.loads(line) for line in raw.splitlines() if line.strip()]
-    return records, f"{zip_path}!{members[0]}"
+            return
+        with zf.open(members[0]) as fh:
+            for line in io.TextIOWrapper(fh, encoding="utf-8-sig"):
+                if line.strip():
+                    yield json.loads(line)
 
 
 def run_preparation_pipeline(
@@ -286,24 +288,28 @@ def run_preparation_pipeline(
 
     elements_label = ""
     if elements_zip is not None:
-        element_records, elements_label = _read_elements_from_zip(elements_zip)
+        element_records = _iter_elements_from_zip(elements_zip)
+        elements_label = f"{elements_zip}!elements.jsonl"
+        LOG.info(
+            "Streaming elements từ %s: cite_count sẽ được đếm từ lệnh \\cite trong M2.",
+            elements_label,
+        )
     else:
         elements_path = elements_path or (tables_dir / "elements.jsonl")
         elements_label = str(elements_path)
         element_records = read_jsonl(elements_path) if elements_path.exists() else []
-
-    if element_records:
-        LOG.info(
-            "Đã đọc %d dòng elements từ %s: cite_count sẽ được đếm từ lệnh \\cite trong M2.",
-            len(element_records),
-            elements_label,
-        )
-    else:
-        LOG.warning(
-            "Không có elements.jsonl (%s): cite_count sẽ = 0 cho mọi cặp (sentinel). "
-            "Truyền --elements-zip (ZIP M2) hoặc --elements-path nếu muốn dùng đặc trưng này.",
-            elements_label,
-        )
+        if element_records:
+            LOG.info(
+                "Đã đọc %d dòng elements từ %s: cite_count sẽ được đếm từ lệnh \\cite trong M2.",
+                len(element_records),
+                elements_label,
+            )
+        else:
+            LOG.warning(
+                "Không có elements.jsonl (%s): cite_count sẽ = 0 cho mọi cặp (sentinel). "
+                "Truyền --elements-zip (ZIP M2) hoặc --elements-path nếu muốn dùng đặc trưng này.",
+                elements_label,
+            )
 
     # 1. Tập bài báo có đủ cả BibTeX (M2) lẫn references (M1)
     bibs_by_paper: dict[str, list[dict[str, Any]]] = {}
@@ -352,36 +358,39 @@ def run_preparation_pipeline(
     LOG.info("Tìm thấy %d bài báo gán nhãn thủ công (Manual): %s", len(manual_papers), manual_papers)
 
     # 3. Tự động gán nhãn cho các bài chưa có nhãn (mọi entry của paper được chọn).
-    #    Ưu tiên paper nhiều cặp (bib × ref arXiv) trước — Q&A #8.2: bài match
-    #    tự động được nhiều nhất. Khi bị giới hạn max_auto, thứ tự này quyết định
-    #    bài nào được chọn, nên không được xếp ít cặp trước.
+    #    Q&A #8.2: ưu tiên paper match tự động được NHIỀU NHẤT. Pass 1 chỉ đếm
+    #    số match thật (bỏ rows ngay), Pass 2 mới lưu để tiết kiệm RAM.
     auto_candidates = [
         pid for pid in available_papers
         if pid not in labels and bibs_by_paper.get(pid) and n_arxiv_refs(pid) > 0
     ]
-    auto_candidates.sort(
-        key=lambda pid: len(bibs_by_paper[pid]) * n_arxiv_refs(pid),
-        reverse=True,
-    )
+    auto_ranked: list[tuple[int, int, str]] = []
+    for pid in auto_candidates:
+        rows = auto_label_publication(pid, bibs_by_paper[pid], refs_by_paper[pid])
+        n_matched = sum(
+            1 for row in rows if str(row.get("groundtruth_arxiv_id") or "").strip()
+        )
+        auto_ranked.append((n_matched, len(bibs_by_paper[pid]) * n_arxiv_refs(pid), pid))
+    auto_ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
 
     existing_auto = sum(
         1 for entries in labels.values()
         if any(e.get("source") == "auto" for e in entries)
     )
     n_auto_added = 0
-    for pid in auto_candidates:
+    for _n_matched, _pairs, pid in auto_ranked:
         if max_auto and existing_auto + n_auto_added >= max_auto:
             break
-        p_bibs = bibs_by_paper.get(pid, [])
-        p_refs = refs_by_paper.get(pid, [])
-        auto_rows = auto_label_publication(pid, p_bibs, p_refs)
+        auto_rows = auto_label_publication(
+            pid, bibs_by_paper.get(pid, []), refs_by_paper.get(pid, [])
+        )
         if auto_rows:
             # Lưu riêng từng publication để giữ provenance và hỗ trợ chạy tiếp.
             save_labels(pid, auto_rows, labels_dir)
             labels[pid] = auto_rows
             n_auto_added += 1
     if n_auto_added:
-        LOG.info("Đã lưu %d auto label files riêng lẻ", n_auto_added)
+        LOG.info("Đã lưu %d auto label files (ưu tiên theo số match thật)", n_auto_added)
 
     # 4. Kiểm tra quota
     bibtex_counts = {
@@ -394,7 +403,9 @@ def run_preparation_pipeline(
     }
     validate_label_quota(
         labels,
-        n_publications_total=len(available_papers),
+        # Mẫu số 10% theo đúng phạm vi: toàn bộ publication có BibTeX của range,
+        # không chỉ tập có candidate arXiv.
+        n_publications_total=len(bibs_by_paper),
         k=k,
         bibtex_counts=bibtex_counts,
         bibtex_keys=bibtex_keys,
@@ -421,7 +432,7 @@ def run_preparation_pipeline(
     # Ghi đè snapshot cũ (giống code thường); các file output sẽ được thay thế.
     prepared_dataset_dir.mkdir(parents=True, exist_ok=True)
     
-    datasets = generate_training_dataset(
+    dataset_stats = generate_training_dataset(
         labels=labels,
         partition_map=partition_map,
         bibtex_records=all_bib,
@@ -462,12 +473,38 @@ def run_preparation_pipeline(
         prepared_dataset_dir / "unknown.parquet",
     )
 
+    # 6c. Xuất RIÊNG auto abstentions (heuristic auto_no_match) để phân tích.
+    #     KHÔNG coi đây là negative đã xác nhận; pairs vẫn theo candidate matrix.
+    auto_abstention_columns = [
+        "arxiv_id", "partition", "citation_key", "null_reason", "source",
+    ]
+    auto_abstention_rows: list[dict[str, Any]] = []
+    for pid, rows in labels.items():
+        for row in rows:
+            if str(row.get("source") or "").strip().lower() != "auto":
+                continue
+            if str(row.get("label_status") or "").strip().lower() != "auto_no_match":
+                continue
+            auto_abstention_rows.append({
+                "arxiv_id": pid,
+                "partition": partition_map.get(pid, "unassigned"),
+                "citation_key": row.get("citation_key"),
+                "null_reason": row.get("null_reason"),
+                "source": "auto",
+            })
+    pd.DataFrame(
+        auto_abstention_rows, columns=auto_abstention_columns
+    ).to_parquet(
+        prepared_dataset_dir / "auto_abstentions.parquet", index=False
+    )
+    LOG.info(
+        "Đã xuất riêng %d auto abstentions -> %s",
+        len(auto_abstention_rows),
+        prepared_dataset_dir / "auto_abstentions.parquet",
+    )
+
     # Auditable query and candidate-coverage counts for this snapshot.
-    pair_query_keys = {
-        (str(row["arxiv_id"]), str(row["citation_key"]))
-        for split_rows in datasets.values()
-        for row in split_rows
-    }
+    pair_query_keys = dataset_stats["pair_query_keys"]
     query_breakdown, gt_outside = build_query_stats(
         labels, partition_map, refs_by_paper, pair_query_keys
     )
@@ -545,11 +582,12 @@ def run_preparation_pipeline(
         "query_stats_by_partition": query_stats_by_partition,
         "query_totals": query_totals,
         "evaluation_scope": evaluation_scope,
-        "pairs": {name: {"positive": sum(r["label"] == 1 for r in rows), "negative": sum(r["label"] == 0 for r in rows), "total": len(rows)} for name, rows in datasets.items()},
+        "pairs": dataset_stats["pairs"],
         "publications_missing_bibtex_or_arxiv_references": len(orphan_labels),
         "orphan_label_queries_excluded": orphan_query_count,
         "queries_omitted_from_pairs": query_totals["queries_without_pairs"] + orphan_query_count,
         "unknown_label_entries": len(unknown_rows),
+        "auto_abstention_entries": len(auto_abstention_rows),
     }
     report_path = prepared_dataset_dir / "dataset_report.json"
     write_json(report_path, report)
@@ -562,21 +600,21 @@ def run_preparation_pipeline(
         "splits": {
             "train": {
                 "n_papers": len(train_pids),
-                "n_pairs": len(datasets["train"]),
-                "n_positives": sum(1 for r in datasets["train"] if r["label"] == 1),
-                "n_negatives": sum(1 for r in datasets["train"] if r["label"] == 0),
+                "n_pairs": dataset_stats["counts"]["train"]["total"],
+                "n_positives": dataset_stats["counts"]["train"]["positive"],
+                "n_negatives": dataset_stats["counts"]["train"]["negative"],
             },
             "valid": {
                 "n_papers": len(valid_pids),
-                "n_pairs": len(datasets["valid"]),
-                "n_positives": sum(1 for r in datasets["valid"] if r["label"] == 1),
-                "n_negatives": sum(1 for r in datasets["valid"] if r["label"] == 0),
+                "n_pairs": dataset_stats["counts"]["valid"]["total"],
+                "n_positives": dataset_stats["counts"]["valid"]["positive"],
+                "n_negatives": dataset_stats["counts"]["valid"]["negative"],
             },
             "test": {
                 "n_papers": len(test_pids),
-                "n_pairs": len(datasets["test"]),
-                "n_positives": sum(1 for r in datasets["test"] if r["label"] == 1),
-                "n_negatives": sum(1 for r in datasets["test"] if r["label"] == 0),
+                "n_pairs": dataset_stats["counts"]["test"]["total"],
+                "n_positives": dataset_stats["counts"]["test"]["positive"],
+                "n_negatives": dataset_stats["counts"]["test"]["negative"],
             },
         },
         "exported_files": [
@@ -585,6 +623,7 @@ def run_preparation_pipeline(
             str(prepared_dataset_dir / "test_pairs.parquet"),
             str(prepared_dataset_dir / "dataset_pairs.parquet"),
             str(prepared_dataset_dir / "unknown.parquet"),
+            str(prepared_dataset_dir / "auto_abstentions.parquet"),
             str(report_path),
         ],
         "feature_names": feature_names(),
