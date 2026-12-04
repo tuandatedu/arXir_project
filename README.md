@@ -181,7 +181,7 @@ P1 contains **18,642 publications**, **796,176 queries**, and **23,513,336 pairs
 
 - **P1 · Original:** arXiv-only candidates. B1 uses title Levenshtein. B2 uses `0.7 × title + 0.2 × author Jaccard + 0.1 × exact year`. LR14 standardizes with Train statistics and uses LBFGS, up to 1,000 iterations. LightGBM uses 300 trees, learning rate 0.05, 31 leaves, minimum child samples 100, and L2=1. Both use seed 42 and no class weighting.
 - **P2 · Metadata masking:** mask one field group in 50.01% of queries and retrain with fixed labels, pools, and split. On 123 affected validation matches, retraining recovers **+0.0081 LR MRR** and **+0.0163 LightGBM MRR** compared with frozen P1 models.
-- **P3 · Expanded pool:** freeze P1 models and append unverified same-paper S2 candidates after alias checks. Pair counts increase **67.5% on Validation** and **57.4% on Test**. Both learned models preserve rank 1 for all **560 known arXiv matches**. Added candidates are not verified negatives.
+- **P3 · Expanded pool:** freeze P1 models and append unverified same-paper S2 candidates after alias checks. Pair counts increase **67.5% on Validation** and **57.4% on Test**. Both learned models preserve rank 1 for all **560 known arXiv matches**. Added candidates are not verified negatives. P3 is a reported poster experiment only; this checkout does not include a P3 runner.
 
 <table>
   <tr>
@@ -203,6 +203,8 @@ Use **Python 3.10+** and run commands from the repository root.
 ```bash
 git clone https://github.com/tuandatedu/arXir_project.git
 cd arXir_project
+# M3 data + ML pipelines currently live on the M3-pipeline branch:
+git checkout M3-pipeline
 python -m venv .venv
 ```
 

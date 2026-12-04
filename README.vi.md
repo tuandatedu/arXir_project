@@ -24,7 +24,7 @@
   <a href="https://hdduong160506.github.io/introds-team06-report/">Project report</a> ·
   <a href="figures/poster.pdf">Research poster</a> ·
   <a href="notebooks/README.md">Notebooks</a> ·
-  <a href="#quick-start">Quick start</a>
+  <a href="#cài-đặt-và-chạy">Cài đặt và chạy</a>
 </p>
 
 ---
@@ -181,7 +181,7 @@ P1 gồm **18.642 publications**, **796.176 queries** và **23.513.336 pairs**, 
 
 - **P1 gốc:** chỉ dùng ứng viên có arXiv ID. B2 kết hợp `0.7 × title + 0.2 × author Jaccard + 0.1 × exact year`. Hai mô hình học máy tăng 0,0849 MRR Validation so với B2, tăng 0,1783 trên nhóm manual.
 - **P2 che metadata:** che một nhóm trường ở 50,01% query, giữ nhãn, ứng viên và split rồi huấn luyện lại. Trên 123 validation matches bị ảnh hưởng, LR phục hồi +0,0081 MRR và LightGBM +0,0163 so với P1 đóng băng.
-- **P3 mở rộng ứng viên:** giữ nguyên mô hình P1, thêm S2 candidates chưa xác minh sau khi lọc alias. Số cặp tăng 67,5% ở Validation và 57,4% ở Test. Hai mô hình giữ rank 1 cho cả 560 known arXiv matches. Ứng viên mới không được coi là negative đã xác minh.
+- **P3 mở rộng ứng viên:** giữ nguyên mô hình P1, thêm S2 candidates chưa xác minh sau khi lọc alias. Số cặp tăng 67,5% ở Validation và 57,4% ở Test. Hai mô hình giữ rank 1 cho cả 560 known arXiv matches. Ứng viên mới không được coi là negative đã xác minh. P3 chỉ là thí nghiệm trong poster; checkout này chưa có runner P3.
 
 <table>
   <tr>
@@ -203,6 +203,8 @@ Dùng **Python 3.10+**, chạy từ thư mục gốc repo.
 ```bash
 git clone https://github.com/tuandatedu/arXir_project.git
 cd arXir_project
+# Dữ liệu M3 + pipeline ML hiện nằm trên nhánh M3-pipeline:
+git checkout M3-pipeline
 python -m venv .venv
 ```
 
@@ -224,8 +226,9 @@ python -m pip install -r src/requirements.txt
 | --- | --- | --- |
 | M1 | [Notebook crawler](notebooks/m1/M1.ipynb), [Semantic Scholar](notebooks/m1/colab_s2_references.ipynb) | [README M1](src/m1_crawling/README.md) |
 | M2 | [Notebook M2](notebooks/m2/M2.ipynb), chỉnh `RANGES` và checkpoint | [README M2](src/m2_parsing/README.md) |
-| M3 chuẩn bị dữ liệu | [Notebook M3](notebooks/m3/M3_matching.ipynb) | [Matching M3](src/m3_matching/MATCHING_M3.md) |
-| M3 thí nghiệm ML | [Hướng dẫn trên M3-feature](https://github.com/tuandatedu/arXir_project/blob/M3-feature/docs/m3_ml/README.md) | [Artifacts](https://github.com/tuandatedu/arXir_project/tree/M3-feature/submission/m3_ml) |
+| M3 chuẩn bị dữ liệu | [Notebook M3](notebooks/m3/M3_matching.ipynb), `prepare_dataset` | [Matching M3](src/m3_matching/MATCHING_M3.md) |
+| M3 · Pipeline 1 (Original) | `run_m3_pipeline1_original.ps1`, `python -m src.m3_matching.ml_original` | [Hướng dẫn Pipeline 1](docs/m3_pipeline1_original/README.md) |
+| M3 · Pipeline 2 (Masking) | `run_m3_pipeline2_masking.ps1`, `python -m src.m3_matching.ml_masking` | [Hướng dẫn Pipeline 2](docs/m3_pipeline2_masking/README.md) |
 
 M1 dùng danh sách ID UTF-8 cục bộ, mỗi dòng một ID. Đặt `S2_API_KEY` nếu có và làm theo hướng dẫn checkpoint, recovery. M2 cần quyền đọc checkpoint M1 của range đã chọn.
 
@@ -235,23 +238,85 @@ Chạy thử phần chuẩn bị dữ liệu M3:
 python -m src.m3_matching.prepare_dataset --demo
 ```
 
-**Trạng thái trên main:** đã có cleaning, labeling, features, chuẩn bị pairs và split. Model training, orchestration và `run_m3` còn stub `NotImplementedError`. Để chạy thí nghiệm trong poster, đọc hướng dẫn ML trên nhánh M3-feature ở bảng trên.
+**Trạng thái trên nhánh M3 đã merge:** đã có cleaning, labeling, trích feature, chuẩn bị pairs và chia split theo publication, cùng hai pipeline ML: **Pipeline 1** (`ml_original/`, LR14 + LightGBM14 trên candidate pool gốc) và **Pipeline 2** (`ml_masking/`, che metadata với cùng split). Code cũ `ml/` (LR13 V2) và `ml_v3/` được giữ để tham chiếu lịch sử. `src/m3_matching/run_m3` vẫn là stub cũ và **không phải** entrypoint ML; dùng runner Pipeline 1/2 bên dưới.
+
+## Pipeline M3
+
+Hai pipeline dùng chung split publication đã khóa (`configs/m3_ml/`), năm input `dataset_pairs.parquet` theo Range và cùng 14 feature (`doi_match`, tiêu đề, tác giả, năm, số trích dẫn). Holdout tách theo publication, MRR@5 lấy trung bình trên các query có match in-pool đã biết.
+
+| Pipeline | Code và runner | Vai trò |
+| --- | --- | --- |
+| Pipeline 1 · Original | `src/m3_matching/ml_original/`, `run_m3_pipeline1_original.ps1` | LR14 (chính) và LightGBM14 trên candidate pool không đổi |
+| Pipeline 2 · Metadata masking | `src/m3_matching/ml_masking/`, `run_m3_pipeline2_masking.ps1` | Che ~50% metadata theo query bằng quy tắc SHA-256 có seed rồi huấn luyện lại LR14/LightGBM14 trên cùng split |
+| Legacy · LR13 V2 | `src/m3_matching/ml/`, `run_m3_ml.ps1` | Pipeline LR13 13-feature lịch sử, chỉ giữ để đối chiếu |
+| Legacy · V3 | `src/m3_matching/ml_v3/` | Thực nghiệm lịch sử, không phải entrypoint |
+
+Môi trường (Windows x64, CPython 3.13):
+
+```powershell
+py -3.13 -m venv .venv
+$py = '.\.venv\Scripts\python.exe'
+& $py -m pip install -r src/requirements.txt -r requirements-m3-ml.txt
+& $py -m pip install rapidfuzz==3.14.6 threadpoolctl==3.8.0
+```
+
+Input Pipeline 1 nằm ở `data/m3/pipeline1_original_inputs_20261204/` (năm thư mục `range_N`, `drive_sources.json`, `automatic_publications.json` và `source_audit*.json` đã xác minh); metadata Pipeline 2 nằm ở `data/m3/pipeline2_masking_metadata_20261204/`. Cả hai runner nhận `check`, `prepare`, `train`, `test`, `export`, `audit`, `all` và dừng ở gate lỗi đầu tiên.
+
+```powershell
+# Pipeline 1 — Original
+.\run_m3_pipeline1_original.ps1 -Phase check -InputDir data/m3/pipeline1_original_inputs_20261204 -SourceAudit <source_audit.json>
+.\run_m3_pipeline1_original.ps1 -Phase all -InputDir data/m3/pipeline1_original_inputs_20261204 -SourceAudit <source_audit.json> -RunDir outputs/m3_ml_original/<RunId>
+
+# Pipeline 2 — Metadata masking (dùng run Pipeline 1 đã khóa làm baseline)
+.\run_m3_pipeline2_masking.ps1 -Phase check -InputDir data/m3/pipeline1_original_inputs_20261204 -MetadataDir data/m3/pipeline2_masking_metadata_20261204 -BaselineRun outputs/m3_ml_original/<RunId> -Policy configs/m3_pipeline2_masking/masking_policy.json -Report <preflight.json>
+.\run_m3_pipeline2_masking.ps1 -Phase all -InputDir data/m3/pipeline1_original_inputs_20261204 -MetadataDir data/m3/pipeline2_masking_metadata_20261204 -BaselineRun outputs/m3_ml_original/<RunId> -Policy configs/m3_pipeline2_masking/masking_policy.json -Report <preflight.json> -RunDir outputs/m3_ml_masking/<RunId>
+```
+
+`check` đối chiếu SHA-256 năm input với `configs/m3_ml/split_manifest.json` trước khi ghi output; không sửa hash để chấp nhận file khác. Không dùng split riêng theo Range cho hai pipeline này. Xem [bản đồ workspace](docs/m3_pipeline_index.md) để biết phân công và nơi lưu artifact.
 
 ## Dữ liệu và kiểm thử
 
-Code nằm trong `src/`, notebook trong `notebooks/`, tài liệu trong `docs/`, kiểm thử trong `tests/`, hình và poster trong `figures/`. `data/` được Git bỏ qua. Không commit checkpoint, thông tin đăng nhập hoặc danh sách ID cục bộ.
+```text
+arXir_project/
+├── src/
+│   ├── common/              Cấu hình và schema dùng chung
+│   ├── m1_crawling/         Thu thập, checkpoint, recovery, references
+│   ├── m2_parsing/          Phân tích LaTeX, hierarchy, khử trùng lặp
+│   ├── m3_matching/         Cleaning, labels, features, pair datasets, audit
+│   │   ├── ml_original/     Pipeline 1 · Original LR14/LightGBM14
+│   │   ├── ml_masking/      Pipeline 2 · Metadata masking
+│   │   ├── ml/              ML và đánh giá LR13 V2 lịch sử
+│   │   └── ml_v3/           Thực nghiệm V3 lịch sử
+│   └── requirements.txt
+├── configs/                 Split, manifest và masking policy đã khóa
+├── run_m3_pipeline1_original.ps1
+├── run_m3_pipeline2_masking.ps1
+├── run_m3_ml.ps1            Runner LR13 V2 lịch sử
+├── notebooks/               Workflow M1, M2, M3
+├── docs/                    Tài liệu milestone, pipeline và dataset
+├── tests/                   Kiểm thử tự động
+├── figures/                 Biểu đồ, sơ đồ gốc và poster
+└── data/                    Dataset và checkpoint local, Git bỏ qua
+```
 
-M2 xuất `elements.jsonl`, `hierarchy.jsonl`, `bibtex.jsonl`, `metrics_m2.json`. M3 preparation xuất Parquet cho Train, Validation, Test và toàn bộ pairs. Dataset cuối trong báo cáo có sáu bảng `papers`, `references`, `elements`, `hierarchy`, `bibtex`, `predictions`.
+M2 xuất `elements.jsonl`, `hierarchy.jsonl`, `bibtex.jsonl`, `metrics_m2.json`. M3 preparation xuất Parquet cho Train, Validation, Test và toàn bộ pairs. Dataset cuối trong báo cáo có sáu bảng `papers`, `references`, `elements`, `hierarchy`, `bibtex`, `predictions`. Không commit checkpoint, thông tin đăng nhập hoặc danh sách ID cục bộ.
+
+Cài dependency ML rồi luôn gọi pytest qua interpreter (`python -m pytest`, không dùng `pytest` trần) để `src` import được:
 
 ```bash
+python -m pip install -r requirements-m3-ml.txt
 python -m pytest -q tests
 ```
 
-Kiểm tra riêng phần chuẩn bị M3:
+Kiểm tra riêng:
 
 ```bash
-python -m pytest -q tests/test_m3_matching.py
+python -m pytest -q tests/test_m3_matching.py      # chuẩn bị dữ liệu, labels, features, recovery
+python -m pytest -q tests/test_m3_ml_contract.py   # pipeline ML end-to-end synthetic nhỏ
+python -m pytest -q tests/test_m3_original_pipeline.py tests/test_official_mrr.py  # Pipeline 1 và MRR@5 contract
 ```
+
+`test_m3_ml_contract.py` tạo snapshot năm Range nhỏ tại chỗ và chạy prepare, split, streaming export, model-lock, audit, dry-run mà không fit model đầy đủ hay chấm Test thật.
 
 ## Thành viên và dataset
 
