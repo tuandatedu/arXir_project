@@ -181,7 +181,7 @@ P1 contains **18,642 publications**, **796,176 queries**, and **23,513,336 pairs
 
 - **P1 · Original:** arXiv-only candidates. B1 uses title Levenshtein. B2 uses `0.7 × title + 0.2 × author Jaccard + 0.1 × exact year`. LR14 standardizes with Train statistics and uses LBFGS, up to 1,000 iterations. LightGBM uses 300 trees, learning rate 0.05, 31 leaves, minimum child samples 100, and L2=1. Both use seed 42 and no class weighting.
 - **P2 · Metadata masking:** mask one field group in 50.01% of queries and retrain with fixed labels, pools, and split. On 123 affected validation matches, retraining recovers **+0.0081 LR MRR** and **+0.0163 LightGBM MRR** compared with frozen P1 models.
-- **P3 · Expanded pool:** freeze P1 models and append unverified same-paper S2 candidates after alias checks. Pair counts increase **67.5% on Validation** and **57.4% on Test**. Both learned models preserve rank 1 for all **560 known arXiv matches**. Added candidates are not verified negatives.
+- **P3 · Expanded pool:** freeze P1 models and append unverified same-paper S2 candidates after alias checks. Pair counts increase **67.5% on Validation** and **57.4% on Test**. Both learned models preserve rank 1 for all **560 known arXiv matches**. Added candidates are not verified negatives. P3 is a reported poster experiment only; this checkout does not include a P3 runner.
 
 <table>
   <tr>
@@ -203,6 +203,8 @@ Use **Python 3.10+** and run commands from the repository root.
 ```bash
 git clone https://github.com/tuandatedu/arXir_project.git
 cd arXir_project
+# M3 data + ML pipelines currently live on the M3-pipeline branch:
+git checkout M3-pipeline
 python -m venv .venv
 ```
 
@@ -227,7 +229,8 @@ python -m pip install -r src/requirements.txt
 | M1 · Crawling | [M1 notebook](notebooks/m1/M1.ipynb), [S2 notebook](notebooks/m1/colab_s2_references.ipynb) | [Crawler guide](src/m1_crawling/README.md) |
 | M2 · Parsing | [M2 notebook](notebooks/m2/M2.ipynb), set `RANGES` and checkpoint paths | [Parser guide](src/m2_parsing/README.md) |
 | M3 · Data preparation | [M3 notebook](notebooks/m3/M3_matching.ipynb), `prepare_dataset` | [Matching guide](src/m3_matching/MATCHING_M3.md) |
-| M3 · Reported ML experiments | [ML guide on M3-feature](https://github.com/tuandatedu/arXir_project/blob/M3-feature/docs/m3_ml/README.md) | [Experiment artifacts on M3-feature](https://github.com/tuandatedu/arXir_project/tree/M3-feature/submission/m3_ml) |
+| M3 · Pipeline 1 (Original) | `run_m3_pipeline1_original.ps1`, `python -m src.m3_matching.ml_original` | [Pipeline 1 guide](docs/m3_pipeline1_original/README.md) |
+| M3 · Pipeline 2 (Masking) | `run_m3_pipeline2_masking.ps1`, `python -m src.m3_matching.ml_masking` | [Pipeline 2 guide](docs/m3_pipeline2_masking/README.md) |
 
 For M1, keep assigned IDs in a local UTF-8 file, one ID per line, and configure `S2_API_KEY` if available. Follow the crawler guide for checkpoints and recovery. M2 requires access to selected M1 checkpoints and records papers without LaTeX as empty.
 
@@ -237,40 +240,87 @@ Try the implemented M3 preparation workflow on sample data:
 python -m src.m3_matching.prepare_dataset --demo
 ```
 
-**Status on `main`:** M3 cleaning, labeling, features, pair preparation, and splitting are implemented. Model training, orchestration, and `run_m3` still contain `NotImplementedError` stubs. Follow the separate ML guide for reported experiments rather than treating `run_m3` as a complete training command.
+**Status on the merged M3 branch:** M3 cleaning, labeling, feature extraction, pair preparation, and publication-disjoint splitting are implemented, together with two ML pipelines: **Pipeline 1** (`ml_original/`, LR14 + LightGBM14 on the original pool) and **Pipeline 2** (`ml_masking/`, metadata masking with the same split). The older `ml/` (LR13 V2) and `ml_v3/` code is kept as historical reference. `src/m3_matching/run_m3` remains a legacy stub and is **not** the ML entry point; use the Pipeline 1/2 runners below.
+
+## M3 pipelines
+
+Both pipelines share the frozen publication split (`configs/m3_ml/`), the five Range `dataset_pairs.parquet` inputs, and the same 14 features (`doi_match`, title, author, year, citation count). Holdouts are publication-disjoint, and MRR@5 is averaged over known in-pool matches.
+
+| Pipeline | Code and runner | Role |
+| --- | --- | --- |
+| Pipeline 1 · Original | `src/m3_matching/ml_original/`, `run_m3_pipeline1_original.ps1` | LR14 (primary) and LightGBM14 on the unmodified candidate pool |
+| Pipeline 2 · Metadata masking | `src/m3_matching/ml_masking/`, `run_m3_pipeline2_masking.ps1` | Masks ~50% of query metadata with a seeded SHA-256 rule and retrains LR14/LightGBM14 on the same split |
+| Legacy · LR13 V2 | `src/m3_matching/ml/`, `run_m3_ml.ps1` | Historical 13-feature LR13 pipeline kept only for reconciliation |
+| Legacy · V3 | `src/m3_matching/ml_v3/` | Historical experiments, not an entry point |
+
+Environment (Windows x64, CPython 3.13):
+
+```powershell
+py -3.13 -m venv .venv
+$py = '.\.venv\Scripts\python.exe'
+& $py -m pip install -r src/requirements.txt -r requirements-m3-ml.txt
+& $py -m pip install rapidfuzz==3.14.6 threadpoolctl==3.8.0
+```
+
+Pipeline 1 inputs live in `data/m3/pipeline1_original_inputs_20261204/` (five `range_N` folders, `drive_sources.json`, `automatic_publications.json`, and a verified `source_audit*.json`); Pipeline 2 metadata lives in `data/m3/pipeline2_masking_metadata_20261204/`. Both runners accept `check`, `prepare`, `train`, `test`, `export`, `audit`, and `all`, and stop at the first failed gate.
+
+```powershell
+# Pipeline 1 — Original
+.\run_m3_pipeline1_original.ps1 -Phase check -InputDir data/m3/pipeline1_original_inputs_20261204 -SourceAudit <source_audit.json>
+.\run_m3_pipeline1_original.ps1 -Phase all -InputDir data/m3/pipeline1_original_inputs_20261204 -SourceAudit <source_audit.json> -RunDir outputs/m3_ml_original/<RunId>
+
+# Pipeline 2 — Metadata masking (uses the frozen Pipeline 1 run as baseline)
+.\run_m3_pipeline2_masking.ps1 -Phase check -InputDir data/m3/pipeline1_original_inputs_20261204 -MetadataDir data/m3/pipeline2_masking_metadata_20261204 -BaselineRun outputs/m3_ml_original/<RunId> -Policy configs/m3_pipeline2_masking/masking_policy.json -Report <preflight.json>
+.\run_m3_pipeline2_masking.ps1 -Phase all -InputDir data/m3/pipeline1_original_inputs_20261204 -MetadataDir data/m3/pipeline2_masking_metadata_20261204 -BaselineRun outputs/m3_ml_original/<RunId> -Policy configs/m3_pipeline2_masking/masking_policy.json -Report <preflight.json> -RunDir outputs/m3_ml_masking/<RunId>
+```
+
+`check` verifies the five input SHA-256 values against `configs/m3_ml/split_manifest.json` before any output is written; never edit a hash to accept a different file. Do not use per-Range splits for either pipeline. See the [workspace map](docs/m3_pipeline_index.md) for ownership and artifact locations.
 
 ## Repository layout
 
 ```text
 arXir_project/
 ├── src/
-│   ├── common/            Shared configuration and schemas
-│   ├── m1_crawling/       Acquisition, checkpoints, recovery, references
-│   ├── m2_parsing/        LaTeX parsing, hierarchy, deduplication
-│   ├── m3_matching/       Cleaning, labels, features, pair datasets
+│   ├── common/              Shared configuration and schemas
+│   ├── m1_crawling/         Acquisition, checkpoints, recovery, references
+│   ├── m2_parsing/          LaTeX parsing, hierarchy, deduplication
+│   ├── m3_matching/         Cleaning, labels, features, pair datasets, audit
+│   │   ├── ml_original/     Pipeline 1 · Original LR14/LightGBM14
+│   │   ├── ml_masking/      Pipeline 2 · Metadata masking
+│   │   ├── ml/              Legacy LR13 V2 ML and evaluation
+│   │   └── ml_v3/           Legacy V3 experiments
 │   └── requirements.txt
-├── notebooks/            M1, M2, and M3 workflows
-├── docs/                 Milestone and dataset documentation
-├── tests/                Automated checks
-├── figures/              Charts, original diagrams, and poster
-└── data/                 Local datasets and checkpoints, ignored by Git
+├── configs/                 Frozen splits, manifests, and masking policy
+├── run_m3_pipeline1_original.ps1
+├── run_m3_pipeline2_masking.ps1
+├── run_m3_ml.ps1            Legacy LR13 V2 runner
+├── notebooks/               M1, M2, and M3 workflows
+├── docs/                    Milestone, pipeline, and dataset documentation
+├── tests/                   Automated checks
+├── figures/                 Charts, original diagrams, and poster
+└── data/                    Local datasets and checkpoints, ignored by Git
 ```
 
 M2 writes `elements.jsonl`, `hierarchy.jsonl`, `bibtex.jsonl`, and `metrics_m2.json`. M3 preparation produces Train, Validation, Test, and combined pair Parquet files. The reported final dataset contains `papers`, `references`, `elements`, `hierarchy`, `bibtex`, and `predictions`. Keep checkpoints, credentials, and local assigned-ID files out of Git.
 
 ## Validation
 
+Install the ML extras first, then always invoke pytest through the interpreter (`python -m pytest`, not the bare `pytest` script) so `src` is importable:
+
 ```bash
+python -m pip install -r requirements-m3-ml.txt
 python -m pytest -q tests
 ```
 
-For focused M3 preparation checks:
+Focused checks:
 
 ```bash
-python -m pytest -q tests/test_m3_matching.py
+python -m pytest -q tests/test_m3_matching.py      # data prep, labels, features, recovery
+python -m pytest -q tests/test_m3_ml_contract.py   # tiny synthetic end-to-end ML pipeline
+python -m pytest -q tests/test_m3_original_pipeline.py tests/test_official_mrr.py  # Pipeline 1 and MRR@5 contract
 ```
 
-Automated checks complement structural QA and semantic review of actual data. Reported experiment metrics are documented in the poster and report.
+`test_m3_ml_contract.py` builds a tiny five-Range snapshot on the fly and exercises prepare, split, streaming export, model-lock, audit, and dry-run without fitting full models or scoring the real Test set. Automated checks complement structural QA and semantic review of actual data; reported experiment metrics are documented in the poster and report.
 
 ## Team and datasets
 

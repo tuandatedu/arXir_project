@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import zipfile
 
 from pathlib import Path
@@ -17,6 +18,7 @@ from src.common.config import (
 )
 
 from src.common.io import read_json
+from src.common.ids import normalize_arxiv_id
 
 from src.m3_matching.cleaning import (
     prepare_bibtex_record,
@@ -90,142 +92,154 @@ def _unique_match(matches: list[str]) -> str | None:
     return None
 
 
-def _match_one_prepared(
+def _match_one_prepared_with_rule(
     bib_clean: dict[str, Any],
     prepared_refs: list[dict[str, Any]],
-) -> str | None:
-    """
-    Matching một BibTeX entry với references của cùng publication.
+) -> tuple[str | None, str]:
+    """Matching một BibTeX entry với references của cùng publication.
 
-    Thứ tự ưu tiên:
-    1. Exact DOI.
-    2. Exact title.
-    3. Fuzzy title + author + year.
-
-    Nếu có nhiều candidate không phân biệt được:
-    trả về None để tránh gán nhãn sai.
+    Trả về ``(ref_arxiv_id | None, rule)`` với rule thuộc
+    {explicit_arxiv_id, exact_doi, exact_title, fuzzy_title, ambiguous, no_match}.
+    Thứ tự ưu tiên: explicit arXiv ID -> exact DOI -> exact title -> fuzzy.
     """
 
     if not prepared_refs:
-        return None
+        return None, "no_match"
 
     doi_bib = bib_clean.get("doi_norm")
     title_bib = bib_clean.get("title_norm") or ""
 
-    # --------------------------------------------------------
+    # Explicit arXiv identifiers in BibTeX metadata are the strongest signal.
+    bib_arxiv_ids = set(bib_clean.get("cited_arxiv_ids_norm") or [])
+    if bib_arxiv_ids:
+        id_matches = [
+            ref_id
+            for ref_clean in prepared_refs
+            if (ref_id := _get_ref_id(ref_clean)) and ref_id in bib_arxiv_ids
+        ]
+        if id_matches:
+            matched = _unique_match(id_matches)
+            return matched, ("explicit_arxiv_id" if matched else "ambiguous")
+
     # Rule 1: Exact DOI
-    # --------------------------------------------------------
-
     doi_matches = []
-
     if doi_bib:
         for ref_clean in prepared_refs:
             ref_id = _get_ref_id(ref_clean)
-
             if not ref_id:
                 continue
-
             doi_ref = ref_clean.get("doi_norm")
-
             if doi_ref and doi_bib == doi_ref:
                 doi_matches.append(ref_id)
-
     if doi_matches:
-        return _unique_match(doi_matches)
+        matched = _unique_match(doi_matches)
+        return matched, ("exact_doi" if matched else "ambiguous")
 
-    # --------------------------------------------------------
     # Rule 2: Exact title
-    # --------------------------------------------------------
-
     title_matches = []
-
     if len(title_bib) >= 8:
         for ref_clean in prepared_refs:
             ref_id = _get_ref_id(ref_clean)
-
             if not ref_id:
                 continue
-
             title_ref = ref_clean.get("title_norm") or ""
-
             if title_bib == title_ref:
                 title_matches.append(ref_id)
-
     if title_matches:
-        return _unique_match(title_matches)
+        matched = _unique_match(title_matches)
+        return matched, ("exact_title" if matched else "ambiguous")
 
-    # --------------------------------------------------------
     # Rule 3: Fuzzy matching
-    # --------------------------------------------------------
-
-    # Mỗi reference ID chỉ giữ một điểm số tốt nhất.
     scores_by_ref: dict[str, float] = {}
-
     for ref_clean in prepared_refs:
         ref_id = _get_ref_id(ref_clean)
-
         if not ref_id:
             continue
-
         try:
             t_sim = float(title_similarity(bib_clean, ref_clean))
             a_sim = float(author_overlap(bib_clean, ref_clean))
         except (TypeError, ValueError):
             continue
-
         y_diff = _get_year_difference(bib_clean, ref_clean)
-
-        # Điều kiện năm:
-        # - y_diff < 0: thiếu dữ liệu năm.
-        # - y_diff <= 1: chênh lệch không quá một năm.
         is_year_ok = y_diff < 0 or y_diff <= 1.0
-
-        # Phải có tác giả trùng hoặc title cực kỳ giống.
         is_author_ok = a_sim > 0.0 or t_sim >= 0.95
-
-        if (
-            t_sim >= 0.88
-            and is_author_ok
-            and is_year_ok
-        ):
-            year_score = (
-                0.1 if 0 <= y_diff <= 1.0 else 0.0
-            )
-
-            composite_score = (
-                t_sim * 0.7
-                + a_sim * 0.2
-                + year_score
-            )
-
-            scores_by_ref[ref_id] = max(
-                scores_by_ref.get(ref_id, float("-inf")),
-                composite_score,
-            )
+        if t_sim >= 0.88 and is_author_ok and is_year_ok:
+            year_score = 0.1 if 0 <= y_diff <= 1.0 else 0.0
+            composite_score = t_sim * 0.7 + a_sim * 0.2 + year_score
+            scores_by_ref[ref_id] = max(scores_by_ref.get(ref_id, float("-inf")), composite_score)
 
     if not scores_by_ref:
-        return None
+        return None, "no_match"
 
-    ranked = sorted(
-        scores_by_ref.items(),
-        key=lambda item: item[1],
-        reverse=True,
-    )
-
+    ranked = sorted(scores_by_ref.items(), key=lambda item: item[1], reverse=True)
     best_ref_id, best_score = ranked[0]
-
-    # Nếu candidate thứ hai quá sát candidate tốt nhất,
-    # không tự động chọn để tránh false positive.
     if len(ranked) > 1:
         second_ref_id, second_score = ranked[1]
+        if best_ref_id != second_ref_id and best_score - second_score < 0.05:
+            return None, "ambiguous"
+    return best_ref_id, "fuzzy_title"
 
-        if (
-            best_ref_id != second_ref_id
-            and best_score - second_score < 0.05
-        ):
-            return None
 
-    return best_ref_id
+def _match_one_prepared(
+    bib_clean: dict[str, Any],
+    prepared_refs: list[dict[str, Any]],
+) -> str | None:
+    """Backward-compatible: chỉ trả ref_arxiv_id (bỏ rule)."""
+    ref_id, _ = _match_one_prepared_with_rule(bib_clean, prepared_refs)
+    return ref_id
+
+
+def match_rule_one(
+    bib_entry: dict[str, Any],
+    references: list[dict[str, Any]],
+) -> tuple[str | None, str]:
+    """Trả ``(ref_arxiv_id, rule)`` cho một entry (thống kê rule)."""
+    if not references:
+        return None, "no_match"
+    bib_clean = prepare_bibtex_record(bib_entry)
+    prepared_refs = [prepare_reference_record(ref) for ref in references]
+    return _match_one_prepared_with_rule(bib_clean, prepared_refs)
+
+
+def count_match_rules(
+    tables_dir: Path,
+    arxiv_ids: set[str] | None = None,
+) -> dict[str, int]:
+    """Đếm số entry theo từng luật matching trên bibtex.json/references.json.
+
+    Read-only: không sửa nhãn hay ghi file.
+    """
+    from collections import Counter
+
+    all_bib = read_json(Path(tables_dir) / "bibtex.json")
+    all_refs = read_json(Path(tables_dir) / "references.json")
+    try:
+        from src.m3_matching.references_io import enrich_from_tables_dir
+
+        all_refs = enrich_from_tables_dir(all_refs, Path(tables_dir))
+    except Exception:
+        pass
+
+    bibs_by_paper: dict[str, list[dict[str, Any]]] = {}
+    for bib in all_bib:
+        pid = str(bib.get("arxiv_id") or "").strip()
+        if pid:
+            bibs_by_paper.setdefault(pid, []).append(bib)
+    refs_by_paper: dict[str, list[dict[str, Any]]] = {}
+    for ref in all_refs:
+        pid = str(ref.get("arxiv_id") or "").strip()
+        if pid:
+            refs_by_paper.setdefault(pid, []).append(ref)
+
+    counts: Counter = Counter()
+    for pid, bibs in bibs_by_paper.items():
+        if arxiv_ids is not None and pid not in arxiv_ids:
+            continue
+        prepared_refs = [prepare_reference_record(ref) for ref in refs_by_paper.get(pid, [])]
+        for bib in bibs:
+            _, rule = _match_one_prepared_with_rule(prepare_bibtex_record(bib), prepared_refs)
+            counts[rule] += 1
+    return dict(counts)
 
 
 def auto_match_one(
@@ -252,6 +266,40 @@ def auto_match_one(
         bib_clean,
         prepared_refs,
     )
+
+
+def _auto_null_reason(bib_clean: dict[str, Any], refs: list[dict[str, Any]]) -> str:
+    """Audit category for a null heuristic result; does not affect matching."""
+    candidates = [r for r in refs if _get_ref_id(r)]
+    if not candidates:
+        return "no_candidate_with_arxiv_id"
+    title = str(bib_clean.get("title_norm") or "").strip()
+    doi = str(bib_clean.get("doi_norm") or "").strip()
+    authors = bib_clean.get("authors_norm") or []
+    if not title and not doi and not authors:
+        return "insufficient_bibtex_metadata"
+    doi_hits = [r for r in candidates if doi and r.get("doi_norm") == doi]
+    if len({_get_ref_id(r) for r in doi_hits}) > 1:
+        return "ambiguous_doi_candidates"
+    title_hits = [r for r in candidates if len(title) >= 8 and title == (r.get("title_norm") or "")]
+    if len({_get_ref_id(r) for r in title_hits}) > 1:
+        return "ambiguous_exact_title_candidates"
+    # Conservative audit classification: possible near matches need review.
+    scored = []
+    for r in candidates:
+        try:
+            sim = float(title_similarity(bib_clean, r))
+            author = float(author_overlap(bib_clean, r))
+            year = _get_year_difference(bib_clean, r)
+            if sim >= .80 and (author > 0 or sim >= .95) and (year < 0 or year <= 1):
+                scored.append((_get_ref_id(r), sim))
+        except (TypeError, ValueError):
+            continue
+    if len({item[0] for item in scored}) > 1:
+        return "ambiguous_candidates"
+    if not title and not doi:
+        return "insufficient_title_or_doi_metadata"
+    return "no_match_meets_heuristic_threshold"
 
 
 # ============================================================
@@ -352,6 +400,11 @@ def auto_label_publication(
         labeled_rows.append({
             "citation_key": citation_key,
             "groundtruth_arxiv_id": groundtruth_id,
+            # The automatic matcher must emit a binary outcome for every entry.
+            # Keep the heuristic abstention reason for audit, but represent the
+            # no-candidate decision separately from unresolved manual labels.
+            "label_status": "match" if groundtruth_id else "auto_no_match",
+            "null_reason": _auto_null_reason(bib_clean, prepared_refs) if groundtruth_id is None else None,
             "source": "auto",
         })
 
@@ -388,14 +441,14 @@ def auto_label_and_save_publication(
 
 
 # ============================================================
-# 3. LOAD LABELS FROM ZIP
+# 3. READ LEGACY ZIP LABELS
 # ============================================================
 
 def load_labels_from_zip(
     zip_path: Path,
 ) -> dict[str, list[dict[str, Any]]]:
     """
-    Đọc labels từ ZIP.
+    Đọc labels từ ZIP cũ để tương thích dữ liệu đã lưu trước đây.
 
     Cấu trúc ZIP:
         automatic.zip
@@ -445,76 +498,22 @@ def load_labels_from_zip(
 
 
 # ============================================================
-# 4. ZIP AUTOMATIC LABELS
-# ============================================================
-
-def zip_automatic_labels(
-    labels_dir: Path,
-    zip_path: Path | None = None,
-) -> Path | None:
-    """
-    Gộp labels/automatic/*.json thành automatic.zip rồi xóa file riêng lẻ.
-    Kết quả: chỉ có automatic.zip, không có *.json lẻ loi ngoài.
-    """
-
-    labels_dir = Path(labels_dir)
-    auto_dir = labels_dir / "automatic"
-
-    if zip_path is None:
-        zip_path = auto_dir / "automatic.zip"
-    else:
-        zip_path = Path(zip_path)
-
-    files = sorted(
-        p for p in auto_dir.glob("*.json")
-        if p.name != "automatic.zip"
-    ) if auto_dir.exists() else []
-
-    if not files:
-        return None
-
-    zip_path.parent.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-
-    with zipfile.ZipFile(
-        zip_path,
-        "w",
-        compression=zipfile.ZIP_DEFLATED,
-    ) as zf:
-
-        for json_file in files:
-            zf.write(
-                json_file,
-                arcname=json_file.name,
-            )
-
-    # Xóa file JSON riêng lẻ sau khi gộp vào zip
-    for json_file in files:
-        json_file.unlink()
-
-    return zip_path
-
-
-# ============================================================
-# 5. LOAD ALL LABELS
+# 4. LOAD ALL LABELS
 # ============================================================
 
 def load_labels(
     labels_dir: Path,
 ) -> dict[str, list[dict[str, Any]]]:
     """
-    Đọc labels từ:
+    Đọc labels từ JSON riêng lẻ:
 
     labels/
     ├── manual/
     │   └── {arxiv_id}.json
     └── automatic/
-        ├── {arxiv_id}.json
-        └── automatic.zip
+        └── {arxiv_id}.json
 
-    JSON file trong automatic/ được ưu tiên hơn bản trong ZIP.
+    ZIP Automatic cũ (nếu có) vẫn được đọc; JSON riêng lẻ được ưu tiên.
 
     Trả về:
         {
@@ -563,7 +562,6 @@ def load_labels(
     # --------------------------------------------------------
     # Load automatic labels from ZIP
     # --------------------------------------------------------
-
     auto_dir = labels_dir / "automatic"
 
     auto_zip = auto_dir / "automatic.zip"
@@ -617,6 +615,19 @@ def load_labels(
     result.update(auto_labels)
 
     return result
+
+
+def load_manual_paper_ids(labels_dir: Path) -> set[str]:
+    """Danh sách publication đã chọn làm manual, KỂ CẢ file JSON rỗng.
+
+    ``load_labels`` bỏ qua file manual rỗng để tránh tạo publication không có
+    entry. Tuy nhiên paper đã chọn vẫn phải được giữ trong manual pool: không
+    được tự động chuyển sang automatic chỉ vì file chưa có nhãn.
+    """
+    manual_dir = Path(labels_dir) / "manual"
+    if not manual_dir.exists():
+        return set()
+    return {path.stem for path in manual_dir.glob("*.json")}
 
 
 # ============================================================
@@ -705,17 +716,23 @@ def save_labels(
     if to_zip_only and source == "auto":
         return None
 
-    with open(
-        out_path,
-        "w",
-        encoding="utf-8",
-    ) as f:
-        json.dump(
-            rows,
-            f,
-            ensure_ascii=False,
-            indent=2,
-        )
+    tmp_path = out_path.with_name(out_path.name + f".tmp-{os.getpid()}")
+    try:
+        with open(
+            tmp_path,
+            "w",
+            encoding="utf-8",
+        ) as f:
+            json.dump(
+                rows,
+                f,
+                ensure_ascii=False,
+                indent=2,
+            )
+        os.replace(tmp_path, out_path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
 
     return out_path
 
@@ -791,6 +808,23 @@ def validate_label_format(
                 f"Publication {arxiv_id} có cả manual và auto labels."
             )
 
+        for row in rows:
+            status = str(
+                row.get("label_status") or row.get("review_status") or ""
+            ).strip().lower()
+            gt = str(row.get("groundtruth_arxiv_id") or "").strip()
+            key = str(row.get("citation_key") or "").strip()
+            if status in {"match", "confirmed_match"} and not gt:
+                raise ValueError(
+                    f"{arxiv_id}/{key}: label match nhưng thiếu "
+                    "groundtruth_arxiv_id."
+                )
+            if status == "unknown" and gt:
+                raise ValueError(
+                    f"{arxiv_id}/{key}: label unknown nhưng có "
+                    "groundtruth_arxiv_id."
+                )
+
 
 # ============================================================
 # 8. VALIDATE LABEL QUOTA
@@ -801,14 +835,19 @@ def validate_label_quota(
     n_publications_total: int,
     k: int = 1,
     bibtex_counts: dict[str, int] | None = None,
+    bibtex_keys: dict[str, set[str]] | None = None,
+    candidate_refs: dict[str, set[str]] | None = None,
+    extra_manual_ids: set[str] | None = None,
 ) -> None:
     """
     Kiểm tra quota theo yêu cầu M3.
 
     Manual:
         - >= 5 * k publications.
-        - Mỗi publication >= 20 labeled entries.
-        - Tổng >= 100 * k entries.
+        - Mỗi publication >= 20 cặp match (label_status=match).
+        - Tổng >= 100 * k cặp match.
+        ``no_match``/``confirmed_no_match``/``unknown`` không phải nhãn nên
+        không được tính vào quota (vẫn giữ trong labels/pairs làm negative).
 
     Automatic:
         - >= 10% publications ngoài manual pool.
@@ -824,6 +863,17 @@ def validate_label_quota(
 
         Nếu truyền vào, kiểm tra số auto labels có bằng
         số BibTeX entries thực tế hay không.
+
+    candidate_refs:
+        Nếu truyền vào, chỉ đếm cặp match có groundtruth nằm trong candidate
+        pool thật của publication. GT ngoài pool không được tính quota.
+        Đây là điểm quan trọng: 20 cặp "match" nhưng 1 GT ngoài pool chỉ còn
+        19 cặp in-pool hợp lệ.
+
+    extra_manual_ids:
+        Các publication đã chọn manual nhưng file JSON rỗng/chưa có nhãn.
+        Chúng vẫn bị tính là manual (0 match) để quota thất bại rõ ràng,
+        thay vì âm thầm rơi vào automatic pool.
     """
 
     if k < 1:
@@ -840,23 +890,80 @@ def validate_label_quota(
     # Separate manual and automatic pools.
     # --------------------------------------------------------
 
+    # Quota manual chỉ đếm CẶP MATCH (nhãn = cặp entry-reference match được).
+    # no_match/confirmed_no_match/unknown KHÔNG phải nhãn nên không tính.
     manual_papers: dict[str, int] = {}
+    manual_ids: set[str] = set()
+    manual_outside_pool: dict[str, int] = {}
     auto_papers: dict[str, int] = {}
+    matched_statuses = {"match", "confirmed_match"}
+
+    def _norm(value: Any) -> str | None:
+        if value is None or not str(value).strip():
+            return None
+        try:
+            return normalize_arxiv_id(str(value))
+        except ValueError:
+            return str(value).strip()
 
     for arxiv_id, rows in labels.items():
         source = rows[0].get("source")
 
         if source == "manual":
-            manual_papers[arxiv_id] = len(rows)
+            manual_ids.add(arxiv_id)
+            pool = None
+            if candidate_refs is not None:
+                pool = {
+                    normalized
+                    for ref in candidate_refs.get(arxiv_id, set())
+                    if (normalized := _norm(ref)) is not None
+                }
+            expected_keys = (
+                bibtex_keys.get(arxiv_id) if bibtex_keys is not None else None
+            )
+            matched_keys: set[str] = set()
+            outside = 0
+            for row in rows:
+                key = str(row.get("citation_key") or "").strip()
+                if expected_keys is not None and key not in expected_keys:
+                    raise ValueError(
+                        f"Manual {arxiv_id}/{key}: citation_key không có "
+                        "trong BibTeX."
+                    )
+                status = str(row.get("label_status") or "").strip().lower()
+                gt_raw = str(row.get("groundtruth_arxiv_id") or "").strip()
+                is_match = status in matched_statuses or (
+                    not status and gt_raw
+                )
+                if not is_match:
+                    continue
+                if not gt_raw:
+                    raise ValueError(
+                        f"Manual {arxiv_id}/{key}: label match nhưng thiếu "
+                        "groundtruth_arxiv_id; không được tính quota."
+                    )
+                gt = _norm(gt_raw)
+                if gt and pool is not None and gt not in pool:
+                    outside += 1
+                    continue
+                matched_keys.add(key)
+            matched = len(matched_keys)
+            if matched:
+                manual_papers[arxiv_id] = matched
+            if outside:
+                manual_outside_pool[arxiv_id] = outside
 
         elif source == "auto":
             auto_papers[arxiv_id] = len(rows)
+
+    if extra_manual_ids:
+        manual_ids.update(extra_manual_ids)
 
     # --------------------------------------------------------
     # Check pool overlap.
     # --------------------------------------------------------
 
-    overlap = set(manual_papers) & set(auto_papers)
+    overlap = manual_ids & set(auto_papers)
 
     if overlap:
         raise ValueError(
@@ -868,7 +975,8 @@ def validate_label_quota(
     # Check manual publication quota.
     # --------------------------------------------------------
 
-    n_manual = len(manual_papers)
+    # Đếm TẤT CẢ paper manual (kể cả 0 match) để không bỏ sót khỏi quota.
+    n_manual = len(manual_ids)
 
     min_manual_required = MIN_MANUAL_PUBLICATIONS * k
 
@@ -882,12 +990,19 @@ def validate_label_quota(
     # Check minimum manual entries per publication.
     # --------------------------------------------------------
 
-    for arxiv_id, count in manual_papers.items():
+    for arxiv_id in sorted(manual_ids):
+        count = manual_papers.get(arxiv_id, 0)
         if count < MIN_LABELED_ENTRIES_PER_MANUAL_PAPER:
+            outside = manual_outside_pool.get(arxiv_id, 0)
+            detail = (
+                f" ({outside} GT ngoài candidate pool không được tính)"
+                if outside
+                else ""
+            )
             raise ValueError(
-                f"Manual publication {arxiv_id} có {count} entries, "
+                f"Manual publication {arxiv_id} có {count} cặp match in-pool, "
                 f"yêu cầu ít nhất "
-                f"{MIN_LABELED_ENTRIES_PER_MANUAL_PAPER}."
+                f"{MIN_LABELED_ENTRIES_PER_MANUAL_PAPER}.{detail}"
             )
 
     # --------------------------------------------------------
@@ -902,7 +1017,7 @@ def validate_label_quota(
 
     if total_manual_entries < min_manual_entries_required:
         raise ValueError(
-            f"Tổng manual entries: {total_manual_entries} "
+            f"Tổng manual cặp match: {total_manual_entries} "
             f"< {min_manual_entries_required} (k={k})."
         )
 
@@ -929,6 +1044,12 @@ def validate_label_quota(
     )
 
     n_auto = len(auto_papers)
+
+    if n_auto > remaining_pool:
+        raise ValueError(
+            f"Automatic publications ({n_auto}) vượt quá remaining pool "
+            f"({remaining_pool}); kiểm tra membership/n_publications_total."
+        )
 
     if n_auto < required_auto:
         raise ValueError(
@@ -959,6 +1080,16 @@ def validate_label_quota(
                     f"Auto publication {arxiv_id}: "
                     f"{label_count}/{expected_count} entries đã được label."
                 )
+            if bibtex_keys is not None:
+                expected_keys = bibtex_keys.get(arxiv_id)
+                actual_keys = {str(row.get("citation_key", "")).strip() for row in labels[arxiv_id]}
+                if expected_keys is None or actual_keys != expected_keys:
+                    missing = sorted((expected_keys or set()) - actual_keys)
+                    extra = sorted(actual_keys - (expected_keys or set()))
+                    raise ValueError(
+                        f"Auto publication {arxiv_id}: citation_key mismatch; "
+                        f"missing={missing[:5]}, extra={extra[:5]}."
+                    )
 
     # --------------------------------------------------------
     # Summary
@@ -969,9 +1100,28 @@ def validate_label_quota(
     print(f"Group size (k):             {k}")
     print(f"Total publications:         {n_publications_total}")
     print(f"Manual publications:        {n_manual}")
-    print(f"Manual entries:             {total_manual_entries}")
+    print(f"Manual matched pairs:       {total_manual_entries}")
+    total_outside = sum(manual_outside_pool.values())
+    if total_outside:
+        print(f"Manual GT outside pool:     {total_outside} (not counted)")
     print(f"Automatic publications:     {n_auto}")
     print(f"Remaining publications:     {remaining_pool}")
     print(f"Required automatic:         {required_auto}")
+    auto_entries_total = sum(len(rows) for rows in labels.values() if rows and rows[0].get("source") == "auto")
+    auto_entries_unresolved = sum(
+        1
+        for rows in labels.values()
+        if rows and rows[0].get("source") == "auto"
+        for row in rows
+        if str(row.get("label_status") or "").strip().lower() == "unknown"
+    )
+    print(f"Automatic entries covered:  {auto_entries_total}")
+    print(f"Automatic entries unknown:  {auto_entries_unresolved}")
     print("--------------------------------")
-    print("All labeling requirements are satisfied.")
+    if auto_entries_unresolved:
+        print(
+            "WARNING: Automatic matcher covered every listed entry, but unresolved "
+            "unknown labels remain. Resolve them before claiming automatic labeling is complete."
+        )
+    else:
+        print("All labeling requirements are satisfied.")

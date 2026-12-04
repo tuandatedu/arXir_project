@@ -11,3 +11,16 @@ __pycache__/
 .python-version
 .env
 *.joblib
+
+# Generated M3 datasets and prediction exports
+outputs/**/*.parquet
+
+# M3: all trained models, intermediate outputs, and large predictions are local
+outputs/
+
+# Official M3 handoff data and trained weights are supplied separately.
+submission/m3_ml/*.parquet
+submission/m3_ml/models/
+
+# Private local M3 archive ZIPs and verification manifests
+/luu_tru/

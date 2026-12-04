@@ -1,0 +1,6 @@
+# Frozen M3 split: preserve exact CRLF bytes on all operating systems.
+configs/m3_ml/publication_split.csv -text whitespace=cr-at-eol
+configs/m3_ml/split_manifest.json -text whitespace=cr-at-eol
+# Preserve evidence copies verbatim, including their original line endings.
+submission/m3_ml/*.json -text whitespace=cr-at-eol
+submission/m3_ml/known_gt_outside_pool.csv -text whitespace=cr-at-eol

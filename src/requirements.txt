@@ -23,3 +23,4 @@ pytest>=7.0
 # Jupyter Book lives in the *report* repository; listed so Colab can plot metrics
 jupyter-book<2
 matplotlib>=3.8
+seaborn>=0.13

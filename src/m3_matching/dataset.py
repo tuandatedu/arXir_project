@@ -15,8 +15,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from src.common.config import DATA_DIR, TABLES_DIR
-from src.common.io import read_json, read_jsonl, write_parquet_shard
+from src.common.config import TABLES_DIR
+from src.common.ids import normalize_arxiv_id
+from src.common.io import read_json, read_jsonl
 from src.m3_matching.cleaning import (
     prepare_bibtex_record,
     prepare_reference_record,
@@ -26,6 +27,9 @@ from src.m3_matching.split import Partition, split_publications
 
 # Bắt các lệnh cite của LaTeX: \cite{a,b}, \citep[trang]{c}, \citet*{d}, ...
 _CITE_RE = re.compile(r"\\([a-zA-Z]*cite[a-zA-Z]*\*?)\s*(?:\[[^\]]*\])*\s*\{([^{}]+)\}", re.I)
+
+# Chỉ các trạng thái này mới chứng minh query không có candidate đúng.
+_NO_MATCH_STATUSES = {"no_match", "confirmed_no_match", "negative", "auto_no_match"}
 
 
 def build_citation_context_map(
@@ -59,6 +63,19 @@ def build_citation_context_map(
     return contexts
 
 
+def _normalize_gt_id(gt_id: str | None) -> str | None:
+    """Chuẩn hóa groundtruth_arxiv_id (bỏ prefix arXiv: / version vN) để khớp với ref_arxiv_id_norm."""
+    if gt_id is None:
+        return None
+    text = str(gt_id).strip()
+    if not text:
+        return None
+    try:
+        return normalize_arxiv_id(text)
+    except ValueError:
+        return text
+
+
 def build_paper_pairs(
     arxiv_id: str,
     bib_entries: list[dict[str, Any]],
@@ -73,19 +90,72 @@ def build_paper_pairs(
     - Mỗi ``ref_arxiv_id`` chỉ xuất hiện một lần (dedup reference trùng trong M1).
     - Cặp đúng (positive): ref_arxiv_id == groundtruth_arxiv_id -> label = 1
     - Cặp sai (negative): ref_arxiv_id != groundtruth_arxiv_id -> label = 0
-    - Nếu groundtruth_arxiv_id is None -> toàn bộ các cặp của entry đó đều có label = 0.
+    - GT-null ``no_match`` (manual) hoặc ``auto_no_match`` (heuristic) sinh hàng toàn 0.
+      ``auto_no_match`` là **weak negative** do heuristic quyết định, KHÔNG phải
+      ``no_match`` đã được con người xác nhận; file ``auto_abstentions.parquet``
+      giữ riêng các trường hợp này để audit.
+    - GT-null ``unknown`` (chưa xác định được GT) không sinh pairs.
+    - GT ngoài candidate pool sinh hàng toàn 0 và giữ nguyên GT để theo dõi coverage.
     - ``citation_context`` (tùy chọn) cung cấp ``cite_count`` cho từng citation_key.
     """
-    label_map: dict[str, str | None] = {
-        row["citation_key"]: row.get("groundtruth_arxiv_id")
-        for row in labels_for_paper
-        if "citation_key" in row
-    }
+    label_map: dict[str, str | None] = {}
+    status_map: dict[str, str] = {}
+    for row in labels_for_paper:
+        key = row.get("citation_key")
+        if key is None or not str(key).strip():
+            raise ValueError(
+                f"Label thiếu citation_key trong publication {arxiv_id}."
+            )
+        key = str(key).strip()
+        if key in label_map:
+            raise ValueError(
+                f"citation_key bị gán nhãn trùng trong publication "
+                f"{arxiv_id}: {key}."
+            )
+        label_map[key] = row.get("groundtruth_arxiv_id")
+        status_map[key] = str(
+            row.get("label_status") or row.get("review_status") or ""
+        ).strip().lower()
 
-    # Lọc bib entries đã có nhãn
-    labeled_bibs = [b for b in bib_entries if b.get("citation_key") in label_map]
+    # Accept only confirmed matches or confirmed no-match outcomes. Legacy
+    # records without an explicit status infer match from a GT, otherwise unknown.
+    labeled_bibs = []
+    for bib in bib_entries:
+        key = str(bib.get("citation_key") or "").strip()
+        if key not in label_map:
+            continue
+        gt_id = _normalize_gt_id(label_map[key])
+        status = status_map.get(key, "")
+        if not status:
+            status = "match" if gt_id is not None else "unknown"
+
+        if status == "unknown":
+            if gt_id is not None:
+                raise ValueError(
+                    f"Label unknown nhưng có groundtruth_arxiv_id: {arxiv_id}/{key}."
+                )
+            continue
+        if status in {"match", "confirmed_match"}:
+            if gt_id is None:
+                raise ValueError(
+                    f"Label match nhưng thiếu groundtruth_arxiv_id: {arxiv_id}/{key}."
+                )
+            labeled_bibs.append(bib)
+            continue
+        if status in _NO_MATCH_STATUSES:
+            labeled_bibs.append(bib)
+            continue
+        raise ValueError(
+            f"label_status không hợp lệ: {status!r}, publication={arxiv_id}, citation_key={key}."
+        )
     if not labeled_bibs or not references:
         return []
+
+    bib_keys = [str(b["citation_key"]).strip() for b in labeled_bibs]
+    if len(bib_keys) != len(set(bib_keys)):
+        raise ValueError(
+            f"BibTeX có citation_key trùng trong publication {arxiv_id}."
+        )
 
     # Chuẩn hóa + dedup reference theo ref_arxiv_id trong cùng paper
     clean_bibs = [prepare_bibtex_record(b) for b in labeled_bibs]
@@ -105,8 +175,14 @@ def build_paper_pairs(
     pairs: list[dict[str, Any]] = []
 
     for bib in clean_bibs:
-        key = bib["citation_key"]
-        gt_id = label_map.get(key)
+        key = str(bib["citation_key"]).strip()
+        gt_id = _normalize_gt_id(label_map.get(key))
+        confirmed_no_match = status_map.get(key, "") in _NO_MATCH_STATUSES
+        if confirmed_no_match and gt_id is not None and gt_id in seen_ref_ids:
+            raise ValueError(
+                f"Citation {key} trong publication {arxiv_id} được gán no_match "
+                f"nhưng GT {gt_id} lại có trong candidate pool."
+            )
         extra = citation_context.get(key) if citation_context else None
 
         for ref in clean_refs:
@@ -114,11 +190,17 @@ def build_paper_pairs(
             if not ref_id:
                 continue
 
-            # Nhãn nhị phân: 1 nếu trùng khớp ground truth, ngược lại 0
-            is_match = 1 if (gt_id is not None and ref_id == gt_id) else 0
+            # Nhãn nhị phân: 1 nếu trùng khớp ground truth, ngược lại 0.
+            # GT ngoài pool hoặc no_match cũng đi qua đây -> hàng toàn 0.
+            is_match = 1 if (not confirmed_no_match and gt_id is not None and ref_id == gt_id) else 0
 
             # Tính vector đặc trưng (truyền extra để cite_count không bị 0 vô ích)
             feats = pair_feature_vector(bib, ref, extra=extra)
+            if len(feats) != len(feat_names):
+                raise ValueError(
+                    f"Feature dimension mismatch: {len(feats)} values but "
+                    f"{len(feat_names)} names for {arxiv_id}/{key}/{ref_id}."
+                )
             row_dict: dict[str, Any] = {
                 "arxiv_id": arxiv_id,
                 "partition": partition,
@@ -136,6 +218,23 @@ def build_paper_pairs(
     return pairs
 
 
+def _pair_schema():
+    """Schema cố định cho parquet pairs (streaming)."""
+    import pyarrow as pa
+
+    return pa.schema(
+        [
+            pa.field("arxiv_id", pa.string()),
+            pa.field("partition", pa.string()),
+            pa.field("citation_key", pa.string()),
+            pa.field("ref_arxiv_id", pa.string()),
+            pa.field("groundtruth_arxiv_id", pa.string()),
+            pa.field("label", pa.int64()),
+        ]
+        + [pa.field(name, pa.float64()) for name in feature_names()]
+    )
+
+
 def generate_training_dataset(
     labels: dict[str, list[dict[str, Any]]],
     partition_map: dict[str, Partition],
@@ -143,21 +242,18 @@ def generate_training_dataset(
     reference_records: list[dict[str, Any]] | None = None,
     output_dir: Path | None = None,
     element_records: list[dict[str, Any]] | None = None,
-) -> dict[str, list[dict[str, Any]]]:
-    """
-    Sinh toàn bộ tập dữ liệu cặp (pairs dataset) cho tất cả các bài báo trong partition_map.
-    Lưu thành:
-    - data/tables/dataset_pairs.parquet (toàn bộ)
-    - data/tables/train_pairs.parquet
-    - data/tables/valid_pairs.parquet
-    - data/tables/test_pairs.parquet
+) -> dict[str, Any]:
+    """Sinh pairs theo từng publication và ghi streaming ra Parquet.
 
-    ``element_records`` (M2 elements) là tùy chọn: nếu có, ``cite_count`` được đếm
-    từ các lệnh ``\\cite{...}`` trong toàn văn. Nếu không truyền, hàm tự đọc
-    ``elements.jsonl`` trong ``output_dir`` khi file tồn tại.
+    Không giữ toàn bộ pairs trong RAM. Trả về thống kê để build report:
+    ``{"counts": {split: {"positive","negative","total"}},
+       "pairs": {...}, "pair_query_keys": set[(arxiv_id, citation_key)]}``.
 
-    Trả về: {"train": [rows], "valid": [rows], "test": [rows]}
+    Lưu file (giống trước): dataset_pairs.parquet + train/valid/test_pairs.parquet.
     """
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
     output_dir = output_dir or TABLES_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -177,7 +273,6 @@ def generate_training_dataset(
 
     citation_contexts = build_citation_context_map(element_records)
 
-    # Gom nhóm theo arxiv_id
     bibs_by_paper: dict[str, list[dict[str, Any]]] = {}
     for b in bibtex_records:
         pid = b.get("arxiv_id")
@@ -190,36 +285,79 @@ def generate_training_dataset(
         if pid:
             refs_by_paper.setdefault(pid, []).append(r)
 
-    dataset_by_split: dict[str, list[dict[str, Any]]] = {
-        "train": [],
-        "valid": [],
-        "test": [],
+    schema = _pair_schema()
+    counts = {
+        name: {"positive": 0, "negative": 0, "total": 0}
+        for name in ("train", "valid", "test")
     }
+    pair_query_keys: set[tuple[str, str]] = set()
 
-    all_pairs: list[dict[str, Any]] = []
+    writers: dict[str, pq.ParquetWriter] = {}
+    dataset_writer = None
+    try:
+        for arxiv_id, partition in partition_map.items():
+            pairs = build_paper_pairs(
+                arxiv_id=arxiv_id,
+                bib_entries=bibs_by_paper.get(arxiv_id, []),
+                references=refs_by_paper.get(arxiv_id, []),
+                labels_for_paper=labels.get(arxiv_id, []),
+                partition=partition,
+                citation_context=citation_contexts.get(arxiv_id),
+            )
+            if not pairs:
+                continue
+            table = pa.Table.from_pylist(pairs, schema=schema)
+            if dataset_writer is None:
+                dataset_writer = pq.ParquetWriter(
+                    output_dir / "dataset_pairs.parquet",
+                    schema,
+                    compression="zstd",
+                )
+            dataset_writer.write_table(table)
 
-    for arxiv_id, partition in partition_map.items():
-        paper_labels = labels.get(arxiv_id, [])
-        paper_bibs = bibs_by_paper.get(arxiv_id, [])
-        paper_refs = refs_by_paper.get(arxiv_id, [])
+            writer = writers.get(partition)
+            if writer is None:
+                writer = pq.ParquetWriter(
+                    output_dir / f"{partition}_pairs.parquet",
+                    schema,
+                    compression="zstd",
+                )
+                writers[partition] = writer
+            writer.write_table(table)
 
-        pairs = build_paper_pairs(
-            arxiv_id=arxiv_id,
-            bib_entries=paper_bibs,
-            references=paper_refs,
-            labels_for_paper=paper_labels,
-            partition=partition,
-            citation_context=citation_contexts.get(arxiv_id),
+            for row in pairs:
+                pair_query_keys.add(
+                    (str(row["arxiv_id"]), str(row["citation_key"]))
+                )
+                counts[partition]["total"] += 1
+                if int(row["label"]) == 1:
+                    counts[partition]["positive"] += 1
+                else:
+                    counts[partition]["negative"] += 1
+            del pairs, table
+    finally:
+        if dataset_writer is not None:
+            dataset_writer.close()
+        for writer in writers.values():
+            writer.close()
+
+    empty_table = pa.Table.from_pylist([], schema=schema)
+    if dataset_writer is None:
+        pq.write_table(
+            empty_table,
+            output_dir / "dataset_pairs.parquet",
+            compression="zstd",
         )
+    for name in ("train", "valid", "test"):
+        if name not in writers:
+            pq.write_table(
+                empty_table,
+                output_dir / f"{name}_pairs.parquet",
+                compression="zstd",
+            )
 
-        dataset_by_split[partition].extend(pairs)
-        all_pairs.extend(pairs)
-
-    # Ghi ra các file Parquet để Người 2 sử dụng trực tiếp
-    if all_pairs:
-        write_parquet_shard(output_dir / "dataset_pairs.parquet", all_pairs)
-    for part_name, part_rows in dataset_by_split.items():
-        if part_rows:
-            write_parquet_shard(output_dir / f"{part_name}_pairs.parquet", part_rows)
-
-    return dataset_by_split
+    return {
+        "counts": counts,
+        "pairs": counts,
+        "pair_query_keys": pair_query_keys,
+    }

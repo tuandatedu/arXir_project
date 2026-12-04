@@ -1,0 +1,64 @@
+{
+  "packaged_from_checkout": "cf20903488e92607f4eb248a96f0749b8960d0ed",
+  "official_primary": "LR13",
+  "prediction_rows": 795725,
+  "validation_metrics_location": "model_lock.json#/validation",
+  "split_file": "configs/m3_ml/publication_split.csv",
+  "split_sha256": "95daea87143e14fd3d7011abf82fa9d144e4ad31c6d596741f4a4fd68905ef51",
+  "artifacts": [
+    {
+      "file": "prepared_manifest.json",
+      "original_path": "results/m3_global5_v2/global5_prepared_manifest.json",
+      "bytes": 3111,
+      "sha256": "b13efb845f1937eefe4d9d32986ac4def73d2b8623a8f33b7772bc51ca93cba2"
+    },
+    {
+      "file": "model_lock.json",
+      "original_path": "results/m3_global5_v2/global5_pretest_model_lock.json",
+      "bytes": 2617,
+      "sha256": "1510092b5aa994cc3c689618b3d3adfe520cfc3e450f6e32c242262173b89d32"
+    },
+    {
+      "file": "test_metrics.json",
+      "original_path": "results/m3_global5_v2/global5_test_metrics.json",
+      "bytes": 1957,
+      "sha256": "2abead791784ec465d6c580ad6f3d64d5b3a351a04730dfc1a6b23e96eb45ec8"
+    },
+    {
+      "file": "predictions_manifest.json",
+      "original_path": "results/m3_global5_v2/global5_predictions_manifest.json",
+      "bytes": 1524,
+      "sha256": "26c61a97e33fe7a459464027e0e3cf3bc1790d72854b63216eb6921d7582b1c2"
+    },
+    {
+      "file": "handoff_audit.json",
+      "original_path": "results/m3_global5_v2/HANDOFF_GLOBAL5_V2.json",
+      "bytes": 1047,
+      "sha256": "99e1233b9641b36166649284f9840f923acc69c078a1e0aafb7457287f69086b"
+    },
+    {
+      "file": "predictions.parquet",
+      "original_path": "outputs/global5_predictions_v2_01/predictions.parquet",
+      "bytes": 24508022,
+      "sha256": "3d4cec3ea72751a91d69e011e011ece4f5afa9cba74373946b018d7152910cbb"
+    },
+    {
+      "file": "known_gt_outside_pool.csv",
+      "original_path": "outputs/global5_predictions_v2_01/known_gt_outside_pool.csv",
+      "bytes": 112,
+      "sha256": "f3e5e063b2707eb6d4359c54128c82a709bf7317f8c57c7aed41a1ea6756dfe9"
+    },
+    {
+      "file": "models/lr13_model.joblib",
+      "original_path": "outputs/global5_models_v2_01/lr13_model.joblib",
+      "bytes": 1961,
+      "sha256": "8274f0fcbfebb6430bc3183984818f747a48333c9e459a9f7dbc6356a6c94cb2"
+    },
+    {
+      "file": "models/lgbm13_model.joblib",
+      "original_path": "outputs/global5_models_v2_01/lgbm13_model.joblib",
+      "bytes": 1074674,
+      "sha256": "274af68a565c0ba533473446f41310ed10da0a462b43d6b2eb51a4f3f5e7b8ae"
+    }
+  ]
+}
