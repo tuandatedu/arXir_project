@@ -20,3 +20,7 @@ if ($LASTEXITCODE) { throw 'Pilot tests failed' }
 ```
 
 Thư mục run phải mới. `report.json` chứa MRR@5, Hit@1, Hit@5, rank shift, tài nguyên và SHA-256. `alias_decisions.csv`, `valid_query_metrics.csv`, `valid_top5.csv` và `input_evidence.json` dùng để kiểm tra. Trạng thái BLOCKED yêu cầu kiểm tra nguyên nhân trước khi chạy tiếp. Đây là bảng xếp hạng nghiên cứu, tách với Predictions chính thức.
+
+## Test một lần
+
+`python -B -m src.m3_matching.ml_expanded.heldout` kiểm lại ba alias đã cách ly của pilot và khóa [giao thức Test](../../configs/m3_pipeline3_expanded/test_protocol.json) trước khi mở Parquet Test. Dùng đúng 245 query có GT arXiv, seed/split và quy tắc mở rộng cũ. Thư mục `outputs/m3_ml_expanded/test_r1_20261204_01/` luôn phải mới. Dấu mốc mở Test ngăn lần chạy thứ hai, kể cả khi lần đầu dừng giữa chừng.

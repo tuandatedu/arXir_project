@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from src.m3_matching.ml_expanded.candidates import expanded_pool, publication_rows
+from src.m3_matching.ml_expanded import heldout, pilot
 from src.m3_matching.ml_expanded.pilot import FEATURES, POLICY, check_source, metrics, rank_query, score
 
 PID = "2601.12345"
@@ -87,3 +88,20 @@ def test_metrics_preserve_the_positive_denominator():
 def test_rejects_wrong_feature_order_without_loading_models():
     with pytest.raises(ValueError, match="column order"):
         score(pd.DataFrame([[0.0] * len(FEATURES)], columns=FEATURES[::-1]), {})
+
+
+def test_test_seal_refuses_reentry(tmp_path, monkeypatch):
+    out = tmp_path / "one_shot"
+    heldout.seal(out, {"status": "PASS"})
+    lock = (out / "protocol_lock.json").read_bytes()
+    assert heldout.read_json(out / "test_opened.json")["protocol_lock_sha256"] == heldout.sha(out / "protocol_lock.json")
+    monkeypatch.setattr(heldout, "OUT", out)
+    with pytest.raises(ValueError, match="already exists"):
+        heldout.run()
+    assert (out / "protocol_lock.json").read_bytes() == lock
+
+
+def test_test_scope_requires_a_saved_baseline(tmp_path, monkeypatch):
+    monkeypatch.setattr(pilot, "verified_gate", lambda *_: {})
+    with pytest.raises(ValueError, match="locked baseline"):
+        pilot.frozen_inputs(tmp_path, tmp_path, {}, part="test")

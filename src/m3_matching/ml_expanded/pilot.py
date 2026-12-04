@@ -30,7 +30,7 @@ QUERY_FIELDS = ("method", "arxiv_id", "citation_key", "label_source", "groundtru
 TOP_FIELDS = ("method", "arxiv_id", "citation_key", "rank", "candidate_id", "label", "label_status", "score")
 
 
-def frozen_inputs(original, gate_path, policy):
+def verified_gate(gate_path, policy):
     expected = (policy["protocol"], policy["partition"], policy["query_count"], policy["sources"],
                 policy["candidate_id_namespace"], policy["candidate_order"], policy["s2_label"])
     require(expected == ("M3_EXPANDED_FIXED_ARXIV_GT_VALID_PILOT_V1", "valid", 315,
@@ -50,17 +50,27 @@ def frozen_inputs(original, gate_path, policy):
             and all(item["raw_input"]["status"] == "VERIFIED" and item["expanded_status"] == "MEASURED"
                     and item["feature_probe"]["attempted"] == item["feature_probe"]["compatible"] > 0
                     for item in gate["ranges"].values()), "Gate A data not verified for all five ranges")
+    return gate
+
+
+def frozen_inputs(original, gate_path, policy, part="valid", saved_test=None):
+    gate = verified_gate(gate_path, policy)
+    require(part in ("valid", "test") and (part == "test") == (saved_test is not None),
+            "Test requires a locked baseline report")
     paths = {"model_lock.json": policy["p1_model_lock_sha256"], "publication_split.csv": policy["split_sha256"]}
     lock = read_json(original / "model_lock.json")
+    saved, folder = (lock["validation"], "models") if part == "valid" else (saved_test, "test")
+    pair_path = f"prepared/{part}_pairs.parquet"
+    pair_sha = lock["valid_sha256"] if part == "valid" else saved["test_sha256"]
     paths["prepared_manifest.json"] = lock["prepared_manifest_sha256"]
-    paths["prepared/valid_pairs.parquet"] = lock["valid_sha256"]
+    paths[pair_path] = pair_sha
     paths.update({item["path"]: item["sha256"] for item in lock["models"].values()})
-    paths.update({f"models/{name}": value for name, value in lock["validation"]["csv_sha256"].items()})
+    paths.update({f"{folder}/{name}": value for name, value in saved["csv_sha256"].items()})
     require(set(paths) == {
-        "model_lock.json", "publication_split.csv", "prepared_manifest.json", "prepared/valid_pairs.parquet",
+        "model_lock.json", "publication_split.csv", "prepared_manifest.json", pair_path,
         "models/lr14_model.joblib", "models/lgbm14_model.joblib",
-        "models/valid_query_metrics.csv", "models/valid_top5.csv",
-    }, "Frozen Validation path allowlist differs")
+        f"{folder}/{part}_query_metrics.csv", f"{folder}/{part}_top5.csv",
+    }, "Frozen holdout path allowlist differs")
     proof = {}
     for name, digest in paths.items():
         path = original / name
@@ -70,23 +80,25 @@ def frozen_inputs(original, gate_path, policy):
     require(lock["split_csv_sha256"] == policy["split_sha256"] and tuple(lock["features"]) == FEATURES
             and lock["evaluation"]["official_metric"] == "mrr_at_5", "Original lock disagrees with pilot")
     prepared = read_json(original / "prepared_manifest.json")
-    require(prepared["partitions"]["valid"]["sha256"] == lock["valid_sha256"], "Original Validation checksum chain differs")
+    require(prepared["partitions"][part]["sha256"] == pair_sha, "Original holdout checksum chain differs")
     with (original / "publication_split.csv").open(encoding="utf-8-sig", newline="") as stream:
-        records = [row for row in csv.DictReader(stream) if row["partition"] == "valid"]
+        records = [row for row in csv.DictReader(stream) if row["partition"] == part]
     mapping = {row["arxiv_id"]: row for row in records}
     require(len(mapping) == len(records) == 10 and Counter(row["label_source"] for row in records) == {"manual": 5, "auto": 5},
             "Unexpected frozen Validation membership")
     return gate, lock, mapping, proof
 
 
-def read_cohort(original, lock, mapping, policy):
-    parquet = pq.ParquetFile(original / "prepared/valid_pairs.parquet")
+def read_cohort(original, lock, mapping, policy, part="valid", saved_test=None):
+    parquet = pq.ParquetFile(original / "prepared" / f"{part}_pairs.parquet")
     require(tuple(assert_schema(parquet).names) == META + FEATURES, "Wrong Original feature order")
     data = parquet.read().to_pandas()
-    require(len(data) == 39_134 and set(data["partition"]) == {"valid"}
-            and set(data["arxiv_id"]) == set(mapping), "Unexpected Original Validation pair scope")
-    checked_csv(original / "models", "valid", lock["validation"])
-    original_queries, top5 = read_rankings(original / "models", "valid")
+    expected_pairs, expected_queries = (39_134, 462) if part == "valid" else (42_239, 400)
+    require(len(data) == expected_pairs and set(data["partition"]) == {part}
+            and set(data["arxiv_id"]) == set(mapping), "Unexpected Original holdout pair scope")
+    saved, folder = (lock["validation"], "models") if part == "valid" else (saved_test, "test")
+    checked_csv(original / folder, part, saved)
+    original_queries, top5 = read_rankings(original / folder, part)
     cohort = {}
     counts = Counter()
     frozen_ids = {}
@@ -101,7 +113,7 @@ def read_cohort(original, lock, mapping, policy):
         if old["positive"] == 1:
             cohort[key] = (group, gt, old)
             counts[mapping[key[0]]["label_source"]] += 1
-    require(len(original_queries) == 462 and len(cohort) == policy["query_count"]
+    require(len(original_queries) == expected_queries and len(cohort) == policy["query_count"]
             and counts == policy["sources"], "Matching Validation cohort differs from protocol")
     return cohort, frozen_ids, top5
 
@@ -144,7 +156,7 @@ def candidate_inputs(gate, policy, mapping, arxiv_ids):
     return keep, aliases, decisions, bibs, source_files
 
 
-def make_vectors(cohort, keep, bibs, mapping, gate):
+def make_vectors(cohort, keep, bibs, mapping, gate, part="valid"):
     matrices, queries = [], {}
     additional = Counter()
     start = 0
@@ -170,7 +182,7 @@ def make_vectors(cohort, keep, bibs, mapping, gate):
         queries[key] = (ids, labels, gt, old, slice(start, end))
         start = end
         additional[mapping[key[0]]["range"]] += len(added)
-    require(all(n <= gate["ranges"][ran]["pilot_additional_pairs_by_partition"]["valid"]
+    require(all(n <= gate["ranges"][ran]["pilot_additional_pairs_by_partition"][part]
                 for ran, n in additional.items()), "Pilot additions exceed the Gate A Validation envelope")
     return pd.DataFrame(np.concatenate(matrices), columns=FEATURES), queries, additional
 

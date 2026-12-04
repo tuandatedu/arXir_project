@@ -1,0 +1,9 @@
+{
+  "protocol": "M3_EXPANDED_FIXED_ARXIV_GT_TEST_V1",
+  "partition": "test",
+  "query_count": 245,
+  "sources": {"manual": 150, "auto": 95},
+  "validation_protocol_sha256": "f9606a260013bdd2de95b7135d494e2ef667a4f0977e6d61fe0a605730274571",
+  "validation_report_sha256": "890f143e349e00aca03dc19a43eff9964dcc6d08840797f55218b801ed05e679",
+  "original_test_report_sha256": "9ff816637c9ec2529fd476339132d55fbad85b7de285ba9b08a8324afe508491"
+}
