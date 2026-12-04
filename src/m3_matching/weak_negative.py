@@ -29,6 +29,16 @@ from pathlib import Path
 LOG = logging.getLogger(__name__)
 
 KEY_SEP = "\x1f"
+_ALLOWED_SPLITS = ("train", "valid")
+
+
+def _validate_variant_splits(splits: tuple[str, ...]) -> None:
+    bad = [split for split in splits if split not in _ALLOWED_SPLITS]
+    if bad:
+        raise ValueError(
+            "Chỉ tạo biến thể cho Train/Valid; không dùng Test để chọn "
+            f"phương pháp (nhận: {bad})."
+        )
 
 
 def _weak_query_keys(abstentions_path: Path) -> set[str]:
@@ -65,6 +75,7 @@ def _downweight_keep(keys: set[str], keep_fraction: float, seed: int) -> set[str
 def _write_variant(
     pairs_path: Path,
     output_path: Path,
+    weak_keys: set[str],
     drop_keys: set[str],
     policy: str,
 ) -> dict[str, int]:
@@ -72,22 +83,56 @@ def _write_variant(
     import pyarrow.compute as pc
     import pyarrow.parquet as pq
 
+    weak_array = pa.array(sorted(weak_keys)) if weak_keys else None
     drop_array = pa.array(sorted(drop_keys)) if drop_keys else None
     input_rows = output_rows = positive_rows = dropped_rows = 0
+    input_positives = 0
+    weak_queries_seen: set[str] = set()
     writer = None
     try:
         parquet = pq.ParquetFile(pairs_path)
         schema = parquet.schema_arrow
         for batch in parquet.iter_batches(batch_size=200_000):
             input_rows += batch.num_rows
-            if drop_array is None:
-                filtered = batch
-            else:
+            labels = batch.column("label")
+            input_positives += int(pc.sum(labels).as_py() or 0)
+
+            combined = None
+            if weak_array is not None:
                 combined = pc.binary_join_element_wise(
                     batch.column("arxiv_id"),
                     batch.column("citation_key"),
                     KEY_SEP,
                 )
+                is_weak = pc.is_in(combined, value_set=weak_array)
+                weak_rows = batch.filter(is_weak)
+                if weak_rows.num_rows:
+                    weak_pos = int(
+                        pc.sum(weak_rows.column("label")).as_py() or 0
+                    )
+                    if weak_pos:
+                        raise RuntimeError(
+                            "Weak-negative key có label 1; từ chối tạo biến thể."
+                        )
+                    weak_queries_seen.update(
+                        pc.unique(
+                            pc.binary_join_element_wise(
+                                weak_rows.column("arxiv_id"),
+                                weak_rows.column("citation_key"),
+                                KEY_SEP,
+                            )
+                        ).to_pylist()
+                    )
+
+            if drop_array is None:
+                filtered = batch
+            else:
+                if combined is None:
+                    combined = pc.binary_join_element_wise(
+                        batch.column("arxiv_id"),
+                        batch.column("citation_key"),
+                        KEY_SEP,
+                    )
                 is_drop = pc.is_in(combined, value_set=drop_array)
                 filtered = batch.filter(pc.invert(is_drop))
             output_rows += filtered.num_rows
@@ -110,12 +155,19 @@ def _write_variant(
             compression="zstd",
         )
 
+    if positive_rows != input_positives:
+        raise RuntimeError(
+            "Biến thể làm đổi số positive: "
+            f"{positive_rows} != {input_positives}."
+        )
+
     dropped_rows = input_rows - output_rows
     return {
         "input_rows": input_rows,
         "output_rows": output_rows,
         "positive_rows": positive_rows,
         "weak_rows_dropped": dropped_rows,
+        "weak_queries": len(weak_queries_seen),
         "policy": policy,
     }
 
@@ -126,6 +178,7 @@ def create_doi_ablation_variant(
     splits: tuple[str, ...] = ("train", "valid"),
 ) -> dict:
     """Tạo biến thể ``doi_match = 0`` cho Train/Valid (DOI ablation)."""
+    _validate_variant_splits(splits)
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -145,10 +198,6 @@ def create_doi_ablation_variant(
         "splits": {},
     }
     for split in splits:
-        if split == "test":
-            raise ValueError(
-                "Không tạo biến thể cho Test: không dùng Test để chọn phương pháp."
-            )
         path = prepared_dir / f"{split}_pairs.parquet"
         if not path.is_file():
             raise FileNotFoundError(path)
@@ -201,7 +250,8 @@ def create_weak_negative_variants(
     seed: int = 42,
     splits: tuple[str, ...] = ("train", "valid"),
 ) -> dict:
-    """Sinh biến thể drop/downweight cho các split cho phép (mặc định Train/Valid)."""
+    """Sinh biến thể drop/query-subsampling cho Train/Valid."""
+    _validate_variant_splits(splits)
     prepared_dir = Path(prepared_dir)
     output_dir = Path(output_dir)
     if output_dir.exists() and any(output_dir.iterdir()):
@@ -224,16 +274,13 @@ def create_weak_negative_variants(
         "seed": seed,
         "splits": {},
         "note": (
-            "auto_no_match là weak negative do heuristic; biến thể này chỉ dùng "
-            "để so sánh trên Train/Valid. Không dùng Test đã xem để chọn model."
+            "auto_no_match là weak negative do heuristic; 'downweight' ở đây là "
+            "query-level subsampling (không phải sample_weight). Chỉ dùng "
+            "Train/Valid, không dùng Test đã xem để chọn model."
         ),
     }
 
     for split in splits:
-        if split == "test":
-            raise ValueError(
-                "Không tạo biến thể cho Test: không dùng Test để chọn phương pháp."
-            )
         pairs_path = prepared_dir / f"{split}_pairs.parquet"
         if not pairs_path.is_file():
             raise FileNotFoundError(pairs_path)
@@ -241,9 +288,11 @@ def create_weak_negative_variants(
         drop_path = output_dir / f"{split}_pairs_weakdrop.parquet"
         down_path = output_dir / f"{split}_pairs_weakdown.parquet"
         report["splits"][split] = {
-            "weakdrop": _write_variant(pairs_path, drop_path, drop_set, "drop"),
+            "weakdrop": _write_variant(
+                pairs_path, drop_path, weak_keys, drop_set, "drop"
+            ),
             "weakdown": _write_variant(
-                pairs_path, down_path, downweight_drop, "downweight"
+                pairs_path, down_path, weak_keys, downweight_drop, "downweight"
             ),
         }
         LOG.info(
@@ -252,6 +301,10 @@ def create_weak_negative_variants(
         )
 
     report_path = output_dir / "weak_negative_variants.json"
+    report["weak_queries_in_selected_splits"] = sum(
+        entry["weakdrop"]["weak_queries"]
+        for entry in report["splits"].values()
+    )
     report_path.write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )

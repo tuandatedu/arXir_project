@@ -58,11 +58,23 @@ def _load_pools(tables_dir: Path) -> tuple[dict[str, set[str]], dict[str, set[st
     return bib_keys, ref_ids
 
 
+def _file_sha256(path: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def audit_prepared_snapshot(
     prepared_dir: Path,
     tables_dir: Path,
+    labels_dir: Path | None = None,
     batch_size: int = 200_000,
     max_errors: int = 20,
+    verify_manifest: bool = True,
 ) -> dict[str, Any]:
     import pyarrow.parquet as pq
 
@@ -71,15 +83,23 @@ def audit_prepared_snapshot(
     report: dict[str, Any] = {
         "prepared_dir": str(prepared_dir),
         "tables_dir": str(tables_dir),
+        "labels_dir": str(labels_dir) if labels_dir is not None else None,
         "splits": {},
         "errors": [],
+        "n_errors": 0,
         "status": "PASS",
     }
     errors: list[str] = report["errors"]
 
     def add_error(message: str) -> None:
-        if len(errors) < max_errors:
+        report["n_errors"] += 1
+        if max_errors <= 0 or len(errors) < max_errors:
             errors.append(message)
+
+    pub_splits: dict[str, set[str]] = {}
+    total_rows = 0
+    total_positives = 0
+    seen_queries: set[tuple[str, str]] = set()
 
     for split in ("train", "valid", "test"):
         path = prepared_dir / f"{split}_pairs.parquet"
@@ -89,7 +109,8 @@ def audit_prepared_snapshot(
 
         rows = 0
         positives = 0
-        pairs_per_query: dict[tuple[str, str], int] = {}
+        split_queries: set[tuple[str, str]] = set()
+        refs_by_query: dict[tuple[str, str], set[str]] = {}
         columns = [
             "arxiv_id", "partition", "citation_key",
             "ref_arxiv_id", "groundtruth_arxiv_id", "label",
@@ -98,8 +119,9 @@ def audit_prepared_snapshot(
             batch_size=batch_size, columns=columns
         ):
             data = batch.to_pydict()
-            for pid, key, ref_id, gt, label in zip(
+            for pid, partition, key, ref_id, gt, label in zip(
                 data["arxiv_id"],
+                data["partition"],
                 data["citation_key"],
                 data["ref_arxiv_id"],
                 data["groundtruth_arxiv_id"],
@@ -107,8 +129,17 @@ def audit_prepared_snapshot(
             ):
                 rows += 1
                 pid = str(pid or "").strip()
+                partition = str(partition or "").strip()
                 key = str(key or "").strip()
                 ref_norm = _norm(ref_id)
+                gt_norm = _norm(gt)
+
+                if partition != split:
+                    add_error(
+                        f"{split}: partition sai: {pid}/{key}={partition!r}"
+                    )
+                pub_splits.setdefault(pid, set()).add(split)
+
                 if pid not in bib_keys:
                     add_error(f"{split}: arxiv_id không có BibTeX: {pid}")
                 elif key not in bib_keys[pid]:
@@ -119,32 +150,127 @@ def audit_prepared_snapshot(
                     add_error(
                         f"{split}: ref ngoài pool: {pid}/{key}/{ref_norm}"
                     )
-                if int(label) == 1:
+
+                if int(label) not in (0, 1):
+                    add_error(f"{split}: label không nhị phân: {pid}/{key}")
+                elif int(label) == 1:
                     positives += 1
-                    if _norm(gt) != ref_norm:
+                    if gt_norm != ref_norm:
                         add_error(
                             f"{split}: positive GT != ref: {pid}/{key}"
                         )
-                pairs_per_query[(pid, key)] = pairs_per_query.get((pid, key), 0) + 1
+                elif gt_norm is not None and gt_norm == ref_norm:
+                    add_error(
+                        f"{split}: negative nhưng GT == ref: {pid}/{key}"
+                    )
+
+                query = (pid, key)
+                split_queries.add(query)
+                seen_queries.add(query)
+                refs = refs_by_query.setdefault(query, set())
+                if ref_norm is not None and ref_norm in refs:
+                    add_error(
+                        f"{split}: candidate trùng: {pid}/{key}/{ref_norm}"
+                    )
+                if ref_norm is not None:
+                    refs.add(ref_norm)
 
         missing_candidates = 0
-        for (pid, key), count in pairs_per_query.items():
-            expected = len(ref_ids.get(pid, set()))
-            if count != expected:
-                missing_candidates += 1
+        wrong_candidates = 0
+        for (pid, key), refs in refs_by_query.items():
+            expected = ref_ids.get(pid, set())
+            if refs != expected:
+                missing_candidates += len(expected - refs)
+                wrong_candidates += len(refs - expected)
                 add_error(
-                    f"{split}: candidate không đủ cho {pid}/{key}: "
-                    f"{count}/{expected}"
+                    f"{split}: candidate set sai cho {pid}/{key}: "
+                    f"missing={len(expected - refs)}, extra={len(refs - expected)}"
                 )
 
+        total_rows += rows
+        total_positives += positives
         report["splits"][split] = {
             "rows": rows,
             "positives": positives,
-            "queries": len(pairs_per_query),
+            "queries": len(split_queries),
             "queries_with_missing_candidates": missing_candidates,
+            "queries_with_wrong_candidates": wrong_candidates,
         }
 
-    if errors:
+    multi_split = {
+        pid: sorted(splits)
+        for pid, splits in pub_splits.items()
+        if len(splits) > 1
+    }
+    if multi_split:
+        add_error(f"Publication xuất hiện ở nhiều split: {multi_split}")
+
+    dataset_pairs = prepared_dir / "dataset_pairs.parquet"
+    if dataset_pairs.is_file():
+        ds_rows = 0
+        ds_pos = 0
+        for batch in pq.ParquetFile(dataset_pairs).iter_batches(
+            batch_size=batch_size, columns=["label"]
+        ):
+            ds_rows += batch.num_rows
+            ds_pos += int(batch.column("label").to_numpy(zero_copy_only=False).sum())
+        if ds_rows != total_rows:
+            add_error(
+                f"dataset_pairs rows != union splits: {ds_rows} != {total_rows}"
+            )
+        if ds_pos != total_positives:
+            add_error(
+                f"dataset_pairs positives != union splits: "
+                f"{ds_pos} != {total_positives}"
+            )
+        report["dataset_pairs"] = {"rows": ds_rows, "positives": ds_pos}
+
+    if labels_dir is not None:
+        from src.m3_matching.labelling import load_labels
+
+        labels = load_labels(labels_dir)
+        expected_queries: set[tuple[str, str]] = set()
+        for pid, rows in labels.items():
+            for row in rows:
+                status = str(
+                    row.get("label_status") or row.get("review_status") or ""
+                ).strip().lower()
+                gt = str(row.get("groundtruth_arxiv_id") or "").strip()
+                if status in {"match", "confirmed_match", "no_match",
+                              "confirmed_no_match", "auto_no_match"} or (
+                    not status and gt
+                ):
+                    expected_queries.add(
+                        (str(pid), str(row.get("citation_key") or "").strip())
+                    )
+        missing_queries = expected_queries - seen_queries
+        if missing_queries:
+            add_error(
+                f"Thiếu query đã label khỏi snapshot: {sorted(missing_queries)[:20]}"
+            )
+        report["label_queries_expected"] = len(expected_queries)
+        report["label_queries_missing"] = len(missing_queries)
+
+    manifest_path = prepared_dir / "manifest.json"
+    if verify_manifest and manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        expected_hashes = manifest.get("output_sha256", {})
+        actual_hashes = {
+            item.name: _file_sha256(item)
+            for item in sorted(prepared_dir.iterdir())
+            if item.is_file() and item.name != "manifest.json"
+        }
+        if expected_hashes:
+            for name, expected in expected_hashes.items():
+                if name == "manifest.json":
+                    continue
+                if actual_hashes.get(name) != expected:
+                    add_error(f"Hash lệch manifest: {name}")
+        report["manifest_verified"] = True
+    elif verify_manifest:
+        add_error(f"Thiếu manifest.json: {manifest_path}")
+
+    if report["n_errors"]:
         report["status"] = "FAIL"
     return report
 
@@ -156,10 +282,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Audit độc lập snapshot M3")
     parser.add_argument("--prepared-dir", type=Path, required=True)
     parser.add_argument("--tables-dir", type=Path, required=True)
+    parser.add_argument("--labels-dir", type=Path, default=None)
     parser.add_argument("--report", type=Path, default=None)
     args = parser.parse_args()
 
-    report = audit_prepared_snapshot(args.prepared_dir, args.tables_dir)
+    report = audit_prepared_snapshot(
+        args.prepared_dir, args.tables_dir, labels_dir=args.labels_dir
+    )
     if args.report is not None:
         args.report.write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"

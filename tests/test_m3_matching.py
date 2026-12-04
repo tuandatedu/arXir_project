@@ -10,6 +10,7 @@ Kiểm tra các nhiệm vụ 1 đến 6:
 """
 
 import csv
+import pathlib
 
 import pytest
 import src.m3_matching.dataset as dataset_module
@@ -1090,3 +1091,129 @@ def test_doi_ablation_variant_zeroes_feature(tmp_path):
 
     with pytest.raises(ValueError, match="Test"):
         create_doi_ablation_variant(out_dir, tmp_path / "doi_test", splits=("test",))
+
+
+def _tree_hashes(root):
+    import hashlib
+    return {
+        str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(pathlib.Path(root).rglob("*"))
+        if path.is_file()
+    }
+
+
+def test_pipeline_missing_n_total_does_not_mutate_labels(tmp_path):
+    import pathlib
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    before = _tree_hashes(labels_dir)
+    with pytest.raises(ValueError, match="n_publications_total"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=tmp_path / "prepared",
+        )
+    assert _tree_hashes(labels_dir) == before
+
+
+def test_pipeline_nonempty_staging_does_not_mutate_labels(tmp_path):
+    import pathlib
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    staging = tmp_path / "stage"
+    staging.mkdir()
+    (staging / "sentinel").write_text("x", encoding="utf-8")
+    before = _tree_hashes(labels_dir)
+    with pytest.raises(FileExistsError, match="Staging dir is not empty"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=tmp_path / "prepared",
+            staging_dir=staging, n_publications_total=7,
+        )
+    assert _tree_hashes(labels_dir) == before
+
+
+def test_validate_label_quota_rejects_match_with_null_gt():
+    labels = {}
+    for i in range(5):
+        pid = f"paper.{i}"
+        labels[pid] = [
+            {
+                "citation_key": f"k{j}",
+                "groundtruth_arxiv_id": "ref.ok",
+                "label_status": "match",
+                "source": "manual",
+            }
+            for j in range(20)
+        ]
+    labels["paper.0"][0]["groundtruth_arxiv_id"] = None
+    with pytest.raises(ValueError, match="thiếu"):
+        validate_label_quota(labels, n_publications_total=25, k=1)
+
+
+def test_validate_label_quota_rejects_manual_key_outside_bibtex():
+    labels = {}
+    bibtex_keys = {}
+    for i in range(5):
+        pid = f"paper.{i}"
+        keys = [f"k{j}" for j in range(21)]
+        bibtex_keys[pid] = set(keys)
+        labels[pid] = [
+            {
+                "citation_key": key,
+                "groundtruth_arxiv_id": "ref.ok",
+                "label_status": "match",
+                "source": "manual",
+            }
+            for key in keys
+        ]
+    labels["paper.0"][0]["citation_key"] = "not_in_bib"
+    with pytest.raises(ValueError, match="không có trong BibTeX"):
+        validate_label_quota(
+            labels, n_publications_total=25, k=1, bibtex_keys=bibtex_keys
+        )
+
+
+def test_pipeline_membership_fail_closed(tmp_path):
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    expected = {
+        "man.001", "man.002", "man.003", "man.004",
+        "auto.001", "auto.002", "foreign.001",
+    }
+    with pytest.raises(ValueError, match="ngoài danh sách M1"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=tmp_path / "prepared",
+            n_publications_total=7, expected_publication_ids=expected,
+        )
+
+
+def test_validate_label_quota_rejects_auto_over_remaining():
+    labels = {}
+    for i in range(5):
+        pid = f"man.{i}"
+        labels[pid] = [
+            {
+                "citation_key": f"k{j}",
+                "groundtruth_arxiv_id": "ref.ok",
+                "label_status": "match",
+                "source": "manual",
+            }
+            for j in range(20)
+        ]
+    for i in range(3):
+        pid = f"auto.{i}"
+        labels[pid] = [
+            {"citation_key": "k", "label_status": "auto_no_match", "source": "auto"}
+        ]
+    with pytest.raises(ValueError, match="vượt quá remaining"):
+        validate_label_quota(labels, n_publications_total=7, k=1)
+
+
+def test_pipeline_require_elements_rejects_missing(tmp_path):
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    with pytest.raises(FileNotFoundError, match="elements path"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=tmp_path / "prepared",
+            n_publications_total=7, require_elements=True,
+        )

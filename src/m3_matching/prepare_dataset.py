@@ -340,6 +340,39 @@ def _code_commit() -> str | None:
         return None
 
 
+def _code_provenance() -> dict[str, Any]:
+    """Commit + dirty hash + phiên bản Python/dependency."""
+    import hashlib
+
+    status: str | None = None
+    try:
+        status = subprocess.check_output(
+            ["git", "status", "--porcelain"],
+            cwd=Path(__file__).resolve().parents[2],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        status = None
+    dependencies: dict[str, str | None] = {}
+    for module_name in ("pyarrow", "pandas", "numpy"):
+        try:
+            dependencies[module_name] = __import__(module_name).__version__
+        except (ImportError, AttributeError):
+            dependencies[module_name] = None
+    return {
+        "commit": _code_commit(),
+        "dirty": bool(status and status.strip()) if status is not None else None,
+        "dirty_sha256": (
+            hashlib.sha256(status.encode("utf-8")).hexdigest()
+            if status is not None
+            else None
+        ),
+        "python": sys.version.split()[0],
+        "dependencies": dependencies,
+    }
+
+
 def _partition_sha(partition_map: dict[str, str]) -> str:
     import hashlib
 
@@ -417,6 +450,7 @@ def _verify_prepared_outputs(
         "auto_abstentions.parquet",
         "dataset_report.json",
         "schema.json",
+        "partition_map.json",
     ]
     for name in required:
         if not (write_dir / name).is_file():
@@ -438,18 +472,29 @@ def _verify_prepared_outputs(
         "arxiv_id", "partition", "citation_key",
         "ref_arxiv_id", "groundtruth_arxiv_id",
     ]
-    for name in id_columns:
-        dtype = schema.field(name).type
-        if not (pa.types.is_string(dtype) or pa.types.is_large_string(dtype)):
-            raise RuntimeError(f"Cột {name} phải là string, nhận {dtype}.")
-    if not pa.types.is_integer(schema.field("label").type):
-        raise RuntimeError(
-            f"Cột label phải là integer, nhận {schema.field('label').type}."
-        )
-    for name in feature_names():
-        dtype = schema.field(name).type
-        if not pa.types.is_floating(dtype):
-            raise RuntimeError(f"Feature {name} phải là floating, nhận {dtype}.")
+
+    def check_types(candidate_schema, label: str) -> None:
+        if list(candidate_schema.names) != expected_cols:
+            raise RuntimeError(f"Schema {label} sai: {candidate_schema.names}")
+        for name in id_columns:
+            dtype = candidate_schema.field(name).type
+            if not (pa.types.is_string(dtype) or pa.types.is_large_string(dtype)):
+                raise RuntimeError(
+                    f"{label}: cột {name} phải là string, nhận {dtype}."
+                )
+        if not pa.types.is_integer(candidate_schema.field("label").type):
+            raise RuntimeError(
+                f"{label}: cột label phải là integer, nhận "
+                f"{candidate_schema.field('label').type}."
+            )
+        for name in feature_names():
+            dtype = candidate_schema.field(name).type
+            if not pa.types.is_floating(dtype):
+                raise RuntimeError(
+                    f"{label}: feature {name} phải là floating, nhận {dtype}."
+                )
+
+    check_types(schema, "dataset_pairs.parquet")
 
     expected_total = sum(c["total"] for c in dataset_stats["counts"].values())
     if pairs_file.metadata.num_rows != expected_total:
@@ -487,8 +532,7 @@ def _verify_prepared_outputs(
         path = write_dir / f"{part}_pairs.parquet"
         part_file = pq.ParquetFile(path)
         part_schema = part_file.schema_arrow
-        if list(part_schema.names) != expected_cols:
-            raise RuntimeError(f"Schema {part}_pairs.parquet sai.")
+        check_types(part_schema, f"{part}_pairs.parquet")
         expected = dataset_stats["counts"][part]["total"]
         if part_file.metadata.num_rows != expected:
             raise RuntimeError(
@@ -500,7 +544,7 @@ def _verify_prepared_outputs(
         label_type = part_schema.field("label").type
         for batch in part_file.iter_batches(
             batch_size=200_000,
-            columns=["label", "groundtruth_arxiv_id", "ref_arxiv_id"]
+            columns=["label", "partition", "groundtruth_arxiv_id", "ref_arxiv_id"]
             + feature_names(),
         ):
             labels = batch.column("label")
@@ -513,7 +557,21 @@ def _verify_prepared_outputs(
                 labels.to_numpy(zero_copy_only=False).sum()
             )
 
+            wrong_partition = pc.sum(
+                pc.invert(
+                    pc.fill_null(
+                        pc.equal(batch.column("partition"), pa.scalar(part)),
+                        False,
+                    )
+                )
+            ).as_py() or 0
+            if wrong_partition:
+                raise RuntimeError(
+                    f"{part}_pairs.parquet có {wrong_partition} dòng sai partition."
+                )
+
             positive = pc.equal(labels, pa.scalar(1, type=label_type))
+            negative = pc.equal(labels, pa.scalar(0, type=label_type))
             gt_eq_ref = pc.equal(
                 batch.column("groundtruth_arxiv_id"),
                 batch.column("ref_arxiv_id"),
@@ -528,6 +586,17 @@ def _verify_prepared_outputs(
                 raise RuntimeError(
                     f"{part}_pairs.parquet có {bad_positive} positive pair "
                     "mà groundtruth != ref_arxiv_id."
+                )
+            bad_negative = pc.sum(
+                pc.and_(
+                    pc.fill_null(negative, False),
+                    pc.fill_null(gt_eq_ref, False),
+                )
+            ).as_py() or 0
+            if bad_negative:
+                raise RuntimeError(
+                    f"{part}_pairs.parquet có {bad_negative} negative pair "
+                    "mà groundtruth == ref_arxiv_id."
                 )
 
             for name in feature_names():
@@ -591,6 +660,7 @@ def _run_preparation_pipeline_impl(
     n_publications_total: int | None = None,
     expected_publication_ids: set[str] | None = None,
     allow_degraded_elements: bool = False,
+    require_elements: bool = False,
     staging_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Quy trình chuẩn bị dữ liệu đầy đủ."""
@@ -604,6 +674,12 @@ def _run_preparation_pipeline_impl(
             f"Output folder is not empty; refusing to overwrite: {final_dir}. "
             "Dùng overwrite=True/--overwrite nếu thực sự muốn tạo snapshot mới."
         )
+    if staging_dir is not None:
+        staging_path = Path(staging_dir)
+        if staging_path.exists() and any(staging_path.iterdir()):
+            raise FileExistsError(
+                f"Staging dir is not empty; refusing to reuse: {staging_path}"
+            )
 
     if demo:
         create_demo_data_if_missing(tables_dir, labels_dir, k=k)
@@ -625,7 +701,7 @@ def _run_preparation_pipeline_impl(
     )
     labels_sha256_before = _label_hashes(labels_dir)
     selected_manual_ids = load_manual_paper_ids(labels_dir)
-    code_commit = _code_commit()
+    code_provenance = _code_provenance()
 
     all_bib = read_json(bib_path)
     all_refs = read_json(ref_path)
@@ -668,13 +744,17 @@ def _run_preparation_pipeline_impl(
             elements_status = "ok" if element_records else "empty"
             if not element_records:
                 elements_degraded = True
+                if require_elements:
+                    raise ValueError(
+                        f"elements rỗng nhưng require_elements=True: {resolved_elements_path}"
+                    )
             LOG.info(
                 "Đã đọc %d dòng elements từ %s: cite_count sẽ được đếm từ lệnh \\cite trong M2.",
                 len(element_records),
                 elements_label,
             )
         else:
-            if elements_path is not None and not allow_degraded_elements:
+            if (elements_path is not None or require_elements) and not allow_degraded_elements:
                 raise FileNotFoundError(
                     f"Không tìm thấy elements path: {resolved_elements_path}."
                 )
@@ -704,6 +784,21 @@ def _run_preparation_pipeline_impl(
     available_papers = sorted(bib_papers & ref_papers)
     available_set = set(available_papers)
 
+    # Preflight mẫu số quota TRƯỚC mọi mutation labels.
+    if n_publications_total is None:
+        if not demo:
+            raise ValueError(
+                "Production yêu cầu n_publications_total (tổng publication được "
+                "giao từ manifest M1) để tính đúng mẫu số quota auto 10%. "
+                "Chỉ chế độ --demo mới được fallback về len(bibs_by_paper)."
+            )
+        n_publications_total = len(bibs_by_paper)
+        LOG.warning(
+            "Chế độ demo không có n_publications_total; dùng số paper có BibTeX "
+            "(%d) làm mẫu số quota.",
+            n_publications_total,
+        )
+
     # Đối chiếu membership với danh sách M1 đã chốt (nếu caller truyền vào).
     membership: dict[str, Any] = {
         "provided": expected_publication_ids is not None,
@@ -732,10 +827,15 @@ def _run_preparation_pipeline_impl(
             "n_unexpected_input_ids": len(unexpected),
             "manual_not_in_expected": manual_unexpected,
         })
+        if len(expected_ids) != n_publications_total:
+            raise ValueError(
+                "n_publications_total không khớp số ID M1: "
+                f"{n_publications_total} != {len(expected_ids)}."
+            )
         if unexpected:
-            LOG.warning(
-                "Có %d arxiv_id đầu vào nằm ngoài danh sách M1 (hiển thị 50): %s",
-                len(unexpected), unexpected[:50],
+            raise ValueError(
+                "Có arxiv_id đầu vào nằm ngoài danh sách M1 (fail-closed), "
+                f"ví dụ: {unexpected[:20]}"
             )
         if manual_unexpected:
             raise ValueError(
@@ -772,13 +872,25 @@ def _run_preparation_pipeline_impl(
             manual_orphan_ids,
         )
 
-    # Refresh persisted automatic records with the current binary auto-label
-    # policy. Legacy automatic nulls become auditable ``auto_no_match`` labels.
+    # Manual file rỗng không được trùng ID với auto cũ trước khi refresh.
+    existing_auto_ids = {
+        pid for pid, entries in labels.items()
+        if any(e.get("source") == "auto" for e in entries)
+    }
+    overlap_selected = selected_manual_ids & existing_auto_ids
+    if overlap_selected:
+        raise ValueError(
+            "Manual file rỗng/selected trùng publication với auto cũ: "
+            + ", ".join(sorted(overlap_selected))
+        )
+
+    # Refresh auto records trong bộ nhớ; chỉ ghi file SAU khi quota pass.
+    auto_labels_to_save: dict[str, list[dict[str, Any]]] = {}
     for pid, entries in list(labels.items()):
         if entries and entries[0].get("source") == "auto":
             auto_rows = auto_label_publication(pid, bibs_by_paper[pid], refs_by_paper[pid])
-            save_labels(pid, auto_rows, labels_dir)
             labels[pid] = auto_rows
+            auto_labels_to_save[pid] = auto_rows
 
     manual_papers = [
         pid for pid, entries in labels.items()
@@ -805,8 +917,8 @@ def _run_preparation_pipeline_impl(
                 pid, bibs_by_paper.get(pid, []), refs_by_paper.get(pid, [])
             )
             if auto_rows:
-                save_labels(pid, auto_rows, labels_dir)
                 labels[pid] = auto_rows
+                auto_labels_to_save[pid] = auto_rows
                 n_auto_added += 1
     else:
         auto_ranked: list[tuple[int, int, str]] = []
@@ -830,11 +942,11 @@ def _run_preparation_pipeline_impl(
                 pid, bibs_by_paper.get(pid, []), refs_by_paper.get(pid, [])
             )
             if auto_rows:
-                save_labels(pid, auto_rows, labels_dir)
                 labels[pid] = auto_rows
+                auto_labels_to_save[pid] = auto_rows
                 n_auto_added += 1
     if n_auto_added:
-        LOG.info("Đã lưu %d auto label files", n_auto_added)
+        LOG.info("Sẽ lưu %d auto label files sau khi quota pass", n_auto_added)
 
     # 4. Kiểm tra quota
     bibtex_counts = {
@@ -845,19 +957,6 @@ def _run_preparation_pipeline_impl(
         pid: {str(row.get("citation_key") or "").strip() for row in bibs_by_paper[pid]}
         for pid in available_papers
     }
-    if n_publications_total is None:
-        if not demo:
-            raise ValueError(
-                "Production yêu cầu n_publications_total (tổng publication được "
-                "giao từ manifest M1) để tính đúng mẫu số quota auto 10%. "
-                "Chỉ chế độ --demo mới được fallback về len(bibs_by_paper)."
-            )
-        n_publications_total = len(bibs_by_paper)
-        LOG.warning(
-            "Chế độ demo không có n_publications_total; dùng số paper có BibTeX "
-            "(%d) làm mẫu số quota.",
-            n_publications_total,
-        )
     candidate_refs = {
         pid: {
             normalized
@@ -876,6 +975,12 @@ def _run_preparation_pipeline_impl(
         extra_manual_ids=manual_empty_ids,
     )
     LOG.info("Đã kiểm tra Hạn mức (Quota) của thầy: ĐẠT CHUẨN 100%%!")
+
+    # Chỉ ghi auto labels sau khi mọi preflight/quota đã pass.
+    for pid, rows in auto_labels_to_save.items():
+        save_labels(pid, rows, labels_dir)
+    if auto_labels_to_save:
+        LOG.info("Đã lưu %d auto label files", len(auto_labels_to_save))
 
     # 5. Phân chia tập dữ liệu train / valid / test
     partition_map = split_publications(labels, seed=seed, k=k)
@@ -1101,7 +1206,8 @@ def _run_preparation_pipeline_impl(
             "để tạo biến thể drop/downweight cho Train/Valid."
         ),
         "n_publications_total": n_publications_total,
-            "code_commit": code_commit,
+            "code_commit": code_provenance["commit"],
+            "provenance": code_provenance,
             "seed": seed,
             "k": k,
             "partition_map_sha256": partition_map_sha256,
@@ -1114,6 +1220,7 @@ def _run_preparation_pipeline_impl(
             "elements_source": elements_label,
             "elements_status": elements_status,
             "elements_degraded": elements_degraded,
+            "elements_required": require_elements,
             "input_sha256": source_hashes,
         }
         report_path = write_dir / "dataset_report.json"
@@ -1123,37 +1230,37 @@ def _run_preparation_pipeline_impl(
         raise
 
     # Schema sidecar + verify sâu + manifest bền vững trước khi publish.
-    import pyarrow.parquet as pq
-
-    pairs_schema = pq.ParquetFile(
-        write_dir / "dataset_pairs.parquet"
-    ).schema_arrow
-    schema_info = {
-        "file": "dataset_pairs.parquet",
-        "columns": [
-            {
-                "name": field.name,
-                "type": str(field.type),
-                "nullable": field.nullable,
-            }
-            for field in pairs_schema
-        ],
-        "row_counts": {
-            "dataset_pairs": sum(
-                counts["total"] for counts in dataset_stats["counts"].values()
-            ),
-            **{
-                part: counts["total"]
-                for part, counts in dataset_stats["counts"].items()
-            },
-            "unknown": len(unknown_rows),
-            "auto_abstentions": len(auto_abstention_rows),
-        },
-        "feature_names": feature_names(),
-    }
-    write_json(write_dir / "schema.json", schema_info)
-
     try:
+        write_json(write_dir / "partition_map.json", partition_map)
+        import pyarrow.parquet as pq
+
+        pairs_schema = pq.ParquetFile(
+            write_dir / "dataset_pairs.parquet"
+        ).schema_arrow
+        schema_info = {
+            "file": "dataset_pairs.parquet",
+            "columns": [
+                {
+                    "name": field.name,
+                    "type": str(field.type),
+                    "nullable": field.nullable,
+                }
+                for field in pairs_schema
+            ],
+            "row_counts": {
+                "dataset_pairs": sum(
+                    counts["total"] for counts in dataset_stats["counts"].values()
+                ),
+                **{
+                    part: counts["total"]
+                    for part, counts in dataset_stats["counts"].items()
+                },
+                "unknown": len(unknown_rows),
+                "auto_abstentions": len(auto_abstention_rows),
+            },
+            "feature_names": feature_names(),
+        }
+        write_json(write_dir / "schema.json", schema_info)
         output_hashes = _verify_prepared_outputs(
             write_dir, dataset_stats, len(unknown_rows), len(auto_abstention_rows)
         )
@@ -1162,7 +1269,8 @@ def _run_preparation_pipeline_impl(
             "snapshot": final_dir.name,
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "completion": True,
-            "code_commit": code_commit,
+            "code_commit": code_provenance["commit"],
+            "provenance": code_provenance,
             "seed": seed,
             "k": k,
             "n_publications_total": n_publications_total,
@@ -1173,6 +1281,7 @@ def _run_preparation_pipeline_impl(
             "elements_source": elements_label,
             "elements_status": elements_status,
             "elements_degraded": elements_degraded,
+            "elements_required": require_elements,
             "membership": membership,
             "manual_empty_papers": sorted(manual_empty_ids),
             "manual_orphan_papers": manual_orphan_ids,
@@ -1191,46 +1300,42 @@ def _run_preparation_pipeline_impl(
     publish_source = write_dir
     publish_mode = "rename"
     copied_dir = None
-    if not _same_device(write_dir, final_dir.parent):
-        publish_mode = "copy_verify_rename"
-        copied_dir = final_dir.with_name(
-            f"{final_dir.name}.publish-{os.getpid()}"
-        )
-        if copied_dir.exists():
-            shutil.rmtree(copied_dir)
-        shutil.copytree(write_dir, copied_dir)
-        copied_hashes = {
-            item.name: _sha256(item)
-            for item in sorted(copied_dir.iterdir())
-            if item.is_file()
-        }
-        if copied_hashes != output_hashes:
-            shutil.rmtree(copied_dir, ignore_errors=True)
-            shutil.rmtree(write_dir, ignore_errors=True)
-            raise RuntimeError(
-                "Hash sau copy khác staging; hủy publish để tránh snapshot hỏng."
-            )
-        publish_source = copied_dir
-        LOG.info("Đã copy staging sang %s và verify hash.", copied_dir)
-
     backup = None
-    if final_dir.exists():
-        if any(final_dir.iterdir()):
-            if not overwrite:
-                shutil.rmtree(publish_source, ignore_errors=True)
-                if copied_dir is None:
-                    shutil.rmtree(write_dir, ignore_errors=True)
-                raise FileExistsError(
-                    f"Output folder is not empty; refusing to overwrite: {final_dir}."
-                )
-            backup = final_dir.with_name(
-                f"{final_dir.name}.bak-{time.strftime('%Y%m%dT%H%M%S')}"
-            )
-            os.replace(final_dir, backup)
-            LOG.info("Đã backup snapshot cũ -> %s", backup)
-        else:
-            final_dir.rmdir()
     try:
+        if not _same_device(write_dir, final_dir.parent):
+            publish_mode = "copy_verify_rename"
+            copied_dir = final_dir.with_name(
+                f"{final_dir.name}.publish-{os.getpid()}"
+            )
+            if copied_dir.exists():
+                shutil.rmtree(copied_dir)
+            shutil.copytree(write_dir, copied_dir)
+            copied_hashes = {
+                item.name: _sha256(item)
+                for item in sorted(copied_dir.iterdir())
+                if item.is_file()
+            }
+            if copied_hashes != output_hashes:
+                raise RuntimeError(
+                    "Hash sau copy khác staging; hủy publish để tránh snapshot hỏng."
+                )
+            publish_source = copied_dir
+            LOG.info("Đã copy staging sang %s và verify hash.", copied_dir)
+
+        if final_dir.exists():
+            if any(final_dir.iterdir()):
+                if not overwrite:
+                    raise FileExistsError(
+                        "Output folder is not empty; refusing to overwrite: "
+                        f"{final_dir}."
+                    )
+                backup = final_dir.with_name(
+                    f"{final_dir.name}.bak-{time.strftime('%Y%m%dT%H%M%S')}"
+                )
+                os.replace(final_dir, backup)
+                LOG.info("Đã backup snapshot cũ -> %s", backup)
+            else:
+                final_dir.rmdir()
         os.replace(publish_source, final_dir)
     except Exception:
         if backup is not None and not final_dir.exists():
@@ -1300,6 +1405,7 @@ def _run_preparation_pipeline_impl(
             str(prepared_dataset_dir / "unknown.parquet"),
             str(prepared_dataset_dir / "auto_abstentions.parquet"),
             str(prepared_dataset_dir / "schema.json"),
+            str(prepared_dataset_dir / "partition_map.json"),
             str(report_path),
             str(manifest_path),
         ],
@@ -1307,7 +1413,8 @@ def _run_preparation_pipeline_impl(
         "dataset_report": str(report_path),
         "manifest": str(manifest_path),
         "publish_mode": publish_mode,
-        "code_commit": code_commit,
+        "code_commit": code_provenance["commit"],
+        "provenance": code_provenance,
         "output_sha256": output_hashes,
         "audit": report,
     }
@@ -1329,6 +1436,7 @@ def run_preparation_pipeline(
     n_publications_total: int | None = None,
     expected_publication_ids: set[str] | None = None,
     allow_degraded_elements: bool = False,
+    require_elements: bool = False,
     staging_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Entry point có lock theo final_dir để tránh 2 run ghi cùng snapshot."""
@@ -1348,6 +1456,7 @@ def run_preparation_pipeline(
             n_publications_total=n_publications_total,
             expected_publication_ids=expected_publication_ids,
             allow_degraded_elements=allow_degraded_elements,
+            require_elements=require_elements,
             staging_dir=staging_dir,
         )
 
@@ -1381,6 +1490,11 @@ def main() -> None:
         help="Tổng số publication được giao (manifest M1) dùng làm mẫu số quota auto 10%; bắt buộc trừ --demo",
     )
     parser.add_argument(
+        "--require-elements",
+        action="store_true",
+        help="Fail nếu không có/nội dung elements (production; mặc định chỉ degraded warning)",
+    )
+    parser.add_argument(
         "--staging-dir",
         type=Path,
         default=None,
@@ -1404,6 +1518,7 @@ def main() -> None:
         prepared_dataset_dir=args.prepared_dataset_dir,
         overwrite=args.overwrite,
         n_publications_total=args.n_publications_total,
+        require_elements=args.require_elements,
         staging_dir=args.staging_dir,
     )
 

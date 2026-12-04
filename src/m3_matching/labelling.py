@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import zipfile
 
 from pathlib import Path
@@ -715,17 +716,23 @@ def save_labels(
     if to_zip_only and source == "auto":
         return None
 
-    with open(
-        out_path,
-        "w",
-        encoding="utf-8",
-    ) as f:
-        json.dump(
-            rows,
-            f,
-            ensure_ascii=False,
-            indent=2,
-        )
+    tmp_path = out_path.with_name(out_path.name + f".tmp-{os.getpid()}")
+    try:
+        with open(
+            tmp_path,
+            "w",
+            encoding="utf-8",
+        ) as f:
+            json.dump(
+                rows,
+                f,
+                ensure_ascii=False,
+                indent=2,
+            )
+        os.replace(tmp_path, out_path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
 
     return out_path
 
@@ -800,6 +807,23 @@ def validate_label_format(
             raise ValueError(
                 f"Publication {arxiv_id} có cả manual và auto labels."
             )
+
+        for row in rows:
+            status = str(
+                row.get("label_status") or row.get("review_status") or ""
+            ).strip().lower()
+            gt = str(row.get("groundtruth_arxiv_id") or "").strip()
+            key = str(row.get("citation_key") or "").strip()
+            if status in {"match", "confirmed_match"} and not gt:
+                raise ValueError(
+                    f"{arxiv_id}/{key}: label match nhưng thiếu "
+                    "groundtruth_arxiv_id."
+                )
+            if status == "unknown" and gt:
+                raise ValueError(
+                    f"{arxiv_id}/{key}: label unknown nhưng có "
+                    "groundtruth_arxiv_id."
+                )
 
 
 # ============================================================
@@ -894,9 +918,18 @@ def validate_label_quota(
                     for ref in candidate_refs.get(arxiv_id, set())
                     if (normalized := _norm(ref)) is not None
                 }
-            matched = 0
+            expected_keys = (
+                bibtex_keys.get(arxiv_id) if bibtex_keys is not None else None
+            )
+            matched_keys: set[str] = set()
             outside = 0
             for row in rows:
+                key = str(row.get("citation_key") or "").strip()
+                if expected_keys is not None and key not in expected_keys:
+                    raise ValueError(
+                        f"Manual {arxiv_id}/{key}: citation_key không có "
+                        "trong BibTeX."
+                    )
                 status = str(row.get("label_status") or "").strip().lower()
                 gt_raw = str(row.get("groundtruth_arxiv_id") or "").strip()
                 is_match = status in matched_statuses or (
@@ -904,11 +937,17 @@ def validate_label_quota(
                 )
                 if not is_match:
                     continue
+                if not gt_raw:
+                    raise ValueError(
+                        f"Manual {arxiv_id}/{key}: label match nhưng thiếu "
+                        "groundtruth_arxiv_id; không được tính quota."
+                    )
                 gt = _norm(gt_raw)
                 if gt and pool is not None and gt not in pool:
                     outside += 1
                     continue
-                matched += 1
+                matched_keys.add(key)
+            matched = len(matched_keys)
             if matched:
                 manual_papers[arxiv_id] = matched
             if outside:
@@ -1005,6 +1044,12 @@ def validate_label_quota(
     )
 
     n_auto = len(auto_papers)
+
+    if n_auto > remaining_pool:
+        raise ValueError(
+            f"Automatic publications ({n_auto}) vượt quá remaining pool "
+            f"({remaining_pool}); kiểm tra membership/n_publications_total."
+        )
 
     if n_auto < required_auto:
         raise ValueError(

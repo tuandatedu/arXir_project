@@ -170,7 +170,7 @@ Nhóm dùng LLM / pretrained model sẽ bị chấm **tách** nhóm chỉ dùng 
 | `match_rule_one` | Trả `(ref_arxiv_id, rule)` — dùng cho rule counts |
 | `count_match_rules` | Đếm entry theo luật (explicit/doi/title/fuzzy/ambiguous/no_match), read-only |
 | `load_labels` / `save_labels` | json như trên |
-| `validate_label_quota` | Raise nếu thiếu 5 papers / **20 cặp match in-pool**/paper / **100 cặp match** tổng / 10% auto; GT ngoài candidate pool và `no_match`/`unknown` không tính quota; manual file rỗng vẫn bị tính là manual 0 match |
+| `validate_label_quota` | Raise nếu thiếu 5 papers / **20 cặp match in-pool**/paper / **100 cặp match** tổng / 10% auto; GT ngoài candidate pool và `no_match`/`unknown` không tính quota; manual file rỗng vẫn bị tính là manual 0 match; `match` thiếu GT hoặc key ngoài BibTeX bị reject |
 
 ### `features.py` — bắt buộc giải thích từng feature (README + poster)
 

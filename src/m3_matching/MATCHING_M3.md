@@ -269,6 +269,9 @@ python -m src.m3_matching.prepare_dataset --k 1 --seed 42 --n-publications-total
 - `--n-publications-total`: tổng publication được giao (manifest M1) làm mẫu số quota auto 10%; **bắt buộc** ở production, chỉ `--demo` mới fallback `len(bibs_by_paper)`
 - `--overwrite`: cho phép thay snapshot đã tồn tại (mặc định **từ chối**; khi bật sẽ backup bản cũ trước)
 - `--staging-dir`: ghi staging ở local (nên dùng trên Colab) rồi copy + verify hash trước khi rename sang output
+- `--require-elements`: fail nếu thiếu/rỗng elements (production); mặc định chỉ degraded warning
+
+> Preflight (n_publications_total, staging, membership fail-closed, overlap manual/auto) chạy **trước** mọi mutation labels. Auto labels chỉ được ghi sau khi quota pass. `manifest.json` ghi commit + dirty hash + Python/dependency versions; `partition_map.json` lưu partition thật.
 
 > Pipeline **lock** theo `final_dir` (tránh 2 run cùng ghi), ghi staging rồi verify sâu (dtype, label 0/1, feature hữu hạn, GT==ref, key trùng, tổng label split). Nếu staging khác filesystem với output, pipeline copy sang thư mục tạm cạnh output, **verify hash sau copy** rồi mới rename. Snapshot có `manifest.json` (completion + hash input/label/output + code commit/seed/partition) và `schema.json`. `dataset_report.json` có hash `bibtex`, `references`, `references_raw_response`, elements, labels trước/sau và cờ `elements_degraded`.
 
