@@ -6,9 +6,16 @@ Uses disk-backed memmap to avoid loading a giant pandas Training frame.
 Respects pre-declared PRIMARY=LR13. The only result here is Validation.
 """
 from __future__ import annotations
-import argparse,csv,hashlib,json,math
+import argparse,csv,hashlib,json
 from pathlib import Path
-from collections import defaultdict
+
+if not __package__:
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from src.m3_matching.mrr_metrics import (
+    TOP5_COLUMNS, format_mrr, query_columns, query_labels, rr_at_5, summarize_methods,
+)
 
 FEATURES=["title_levenshtein","title_token_sort","title_token_set","title_jaccard","title_exact","title_len_diff_ratio","author_jaccard","author_first_match","author_any_match","year_diff","year_exact","year_missing","cite_count"]
 META=["arxiv_id","citation_key","ref_arxiv_id","groundtruth_arxiv_id","label"]
@@ -26,7 +33,9 @@ def sha(path):
 def evaluate_models(df,models):
  import numpy as np
  import pandas as pd
- require(not df.empty, 'Evaluation input empty')
+ if df.empty:
+  return summarize_methods([],METHODS),[],[],0
+ require(not df[['arxiv_id','citation_key']].isna().any().any(),'Missing evaluation query key')
  Xlr=df[FEATURES].to_numpy(dtype=np.float64)
  Xgb=df[FEATURES].to_numpy(dtype=np.float32)
  scores={
@@ -39,36 +48,22 @@ def evaluate_models(df,models):
  out=[];tops=[];disagree=0
  for (pid,key),inds in df.groupby(['arxiv_id','citation_key'],sort=True).indices.items():
   group=df.iloc[inds]
-  gt=[x for x in group['groundtruth_arxiv_id'].unique() if pd.notna(x)]
-  require(len(gt)<=1 and (len(gt)==1 or group['groundtruth_arxiv_id'].isna().all()),f'GT mismatch in {pid}/{key}')
+  orig_gt,labels=query_labels(group,f'{pid}/{key}')
   refids=group['ref_arxiv_id'].tolist()
-  require(len(refids)==len(set(refids)),f'Duplicate ref in {pid}/{key}')
-  labels=group['label'].to_numpy(dtype=int)
-  require(np.isin(labels,[0,1]).all() and int(labels.sum())<=1,f'Invalid label {pid}/{key}')
-  orig_gt=gt[0] if gt else None
-  require(all(int(labels[i])==int(orig_gt is not None and str(refids[i])==str(orig_gt)) for i in range(len(labels))),f'Wrong pair labels {pid}/{key}')
-  sample={'arxiv_id':pid,'citation_key':key,'groundtruth_arxiv_id':orig_gt,'positive':int(labels.sum()),'known_gt_outside_pool':int(orig_gt is not None and labels.sum()==0)}
+  matches=int(labels.sum())
+  sample={'arxiv_id':pid,'citation_key':key,'groundtruth_arxiv_id':orig_gt,'positive':matches,'known_gt_outside_pool':int(orig_gt is not None and matches==0)}
   tops_this={}
   for m in METHODS:
    # groupby.indices produces integer iloc positions, preserving original within-group order.
    score=scores[m][inds]
    rank=np.argsort(-score,kind='stable')
-   rankpos=int(np.flatnonzero(labels[rank]==1)[0])+1 if labels.sum()==1 else None
-   rr=1/rankpos if rankpos is not None and rankpos<=5 else 0.0
-   sample[m+'_rr_at_5']=rr;sample[m+'_rank']=rankpos
+   rankpos=int(np.flatnonzero(labels[rank]==1)[0])+1 if matches else None
+   sample[m+'_rr_at_5']=rr_at_5(rankpos);sample[m+'_rank']=rankpos
    tops_this[m]=str(refids[rank[0]])
    for k,j in enumerate(rank[:5],start=1):tops.append({'method':m,'arxiv_id':pid,'citation_key':key,'rank':k,'ref_arxiv_id':refids[j],'label':int(labels[j]),'score':float(score[j])})
   sample['top1_disagree']=len(set(tops_this.values()))>1
   disagree+=sample['top1_disagree'];out.append(sample)
- metrics={}
- for m in METHODS:
-  rr=[x[m+'_rr_at_5'] for x in out]
-  pos=[x for x in out if x['positive']==1]
-  metrics[m]={'queries':len(out),'positive_queries':len(pos),'gt_null_queries':sum(x['groundtruth_arxiv_id'] is None for x in out),
-             'known_gt_outside_pool':sum(x['known_gt_outside_pool'] for x in out),'mrr_at_5_all':math.fsum(rr)/len(rr),
-             'mrr_at_5_positive_only':math.fsum(x[m+'_rr_at_5'] for x in pos)/len(pos) if pos else None,
-             'hit_at_1_positive_only':sum(x[m+'_rank']==1 for x in pos)/len(pos) if pos else None}
- return metrics,out,tops,disagree
+ return summarize_methods(out,METHODS),out,tops,disagree
 
 def main():
  p=argparse.ArgumentParser(description=__doc__)
@@ -138,9 +133,9 @@ def main():
   valid=pd.read_parquet(va,columns=META+FEATURES)
   scores,query_rows,top5,disagree=evaluate_models(valid,{'LR13':lr,'LGBM13':gb})
   with (args.out_dir/'validation_query_metrics.csv').open('x',newline='',encoding='utf-8') as f:
-   w=csv.DictWriter(f,fieldnames=list(query_rows[0]));w.writeheader();w.writerows(query_rows)
+   w=csv.DictWriter(f,fieldnames=query_columns(METHODS));w.writeheader();w.writerows(query_rows)
   with (args.out_dir/'validation_top5.csv').open('x',newline='',encoding='utf-8') as f:
-   w=csv.DictWriter(f,fieldnames=list(top5[0]));w.writeheader();w.writerows(top5)
+   w=csv.DictWriter(f,fieldnames=TOP5_COLUMNS);w.writeheader();w.writerows(top5)
   report={'status':'PASS','protocol':'M3_GLOBAL5_LR13_PRIMARY_BEFORE_TEST_v1','primary':'LR13',
           'models':{'LR13':{'path':'lr13_model.joblib','sha256':sha(args.out_dir/'lr13_model.joblib'),
                               'pipeline':'StandardScaler -> LogisticRegression', 'lbfgs_n_iter':int(logit.n_iter_[0])},
@@ -150,10 +145,10 @@ def main():
           'valid_sha256':manifest['partition']['valid']['sha256'],
           'global5_split_csv_sha256':manifest['split_csv_sha256'],'validation':scores,
           'valid_top1_disagreement_count':int(disagree),'train_pairs':n,
-          'groundtruth_limitations':'Automatic labels may be DOI-first/title/author/year heuristic; GT-null RR 0; no abstention',
+          'groundtruth_limitations':'Automatic labels may be DOI-first/title/author/year heuristic; MRR@5 uses only matches in the candidate pool',
           'test_was_not_opened':True,'selection_protocol':'LR13 preselected prior to global test. No test tuning.'}
   (args.out_dir/'global5_pretest_model_lock.json').write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
-  for method,m in scores.items():print(f'[VALID] {method} MRR@5={m["mrr_at_5_all"]:.6f}; positives={m["positive_queries"]}; null={m["gt_null_queries"]}',flush=True)
+  for method,m in scores.items():print(f'[VALID] {method} MRR@5={format_mrr(m["mrr_at_5"])}; matches={m["matching_queries"]}; null={m["gt_null_queries"]}',flush=True)
   print('[SUCCESS] M3 ML LR13 and LightGBM trained; VALID checked; GLOBAL TEST UNOPENED.',flush=True)
  finally:
   for f in [raw,lab]:

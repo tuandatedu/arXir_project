@@ -107,13 +107,14 @@ không cam kết phục hồi untracked files chưa từng được lưu. Ba th�
 - Syntax, links, orphan imports và `git diff --check` được kiểm trong lần
   xác minh cuối. `FINAL_VERIFICATION.json` ngoài repo ghi kết quả chi tiết.
 
-## Kết quả và giới hạn giữ nguyên
+## Kết quả V2 lưu trữ và giới hạn
 
 23.392.306 training pairs,795.725 predictions. Validation B1/B2/LR13/LightGBM13:
 0.582661 / 0.585685 / 0.588710 / 0.586694. Test bốn phương pháp cùng0.833333
-trên54 queries; không có bằng chứng LR13 vượt baseline trên Test.
+trên54 queries theo quy ước lịch sử của V2. Run mới dùng MRR@5 chính thức
+với mẫu số chỉ gồm query có match trong candidate pool.
 Test đã được xem trong lịch sử;120 Train pubs chưa xác minh provenance;
-quota holdout theo `k` cần nhóm xác nhận. GT-null RR=0, chưa có abstention;
+quota holdout theo `k` cần nhóm xác nhận. Mô hình chưa có abstention;
 bỏ DOI feature không chứng minh hết bias automatic GT. Chưa publish HF.
 
 ## Chuyển máy, nhận dữ liệu và khôi phục

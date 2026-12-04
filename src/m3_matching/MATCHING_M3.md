@@ -425,15 +425,10 @@ data/hf_dataset/data/predictions/*.parquet
 \mathrm{MRR@5} = \frac{1}{|Q|} \sum_i \frac{1}{\mathrm{rank}_i}
 \]
 
-- `rank_i` = vị trí GT trong top-5 (`cand_1` = hạng 1)
-- GT ngoài top-5 → entry đó 0 điểm.
-
-**Phạm vi đánh giá (bắt buộc ghi rõ khi báo cáo):**
-
-- `MRR@5 (evaluated)`: \(|Q|\) = số query có **GT đã xác nhận và nằm trong candidate pool**. Chỉ nhóm này mới rank được.
-- `MRR@5 (strict)`: \(|Q|\) = các query đã có nhãn kết luận trên test; manual `no_match`, automatic `auto_no_match` và GT ngoài pool tính 0 điểm. Manual `unknown` bị loại khỏi mẫu số và phải được báo riêng.
-- Luôn báo kèm `n_evaluated`, `n_labeled` và `candidate_coverage = n_evaluated / n_labeled_with_known_gt`.
-- **Không** báo MRR@5 như thể đã đánh giá toàn bộ 144k query khi `unknown` bị loại khỏi pairs. `dataset_report.json` cung cấp sẵn các mẫu số trong `evaluation_scope`.
+- \(|Q|\) gồm các query có đúng một cặp dương với GT trong candidate pool.
+- Match hạng 1–5 nhận RR bằng `1/rank`. Match hạng 6 trở đi nhận RR bằng 0.
+- Query chưa có match hợp lệ, kể cả GT ngoài pool, bị loại khỏi mẫu số. Nếu \(|Q| = 0\), báo `null`.
+- Báo số matching queries và độ phủ candidate riêng. MRR@5 lấy từ báo cáo ML.
 
 Được phép post-process (lọc trùng candidate, boost DOI exact...). Nhóm dùng LLM/pretrained model bị chấm tách nhóm — ghi rõ trên poster.
 
@@ -547,7 +542,7 @@ python -m src.m3_matching.prepare_dataset --demo
 - [ ] 4 file Parquet được sinh: train/valid/test/dataset
 - [ ] Mỗi file có 20 cột: 14 features + `arxiv_id`, `partition`, `citation_key`, `ref_arxiv_id`, `groundtruth_arxiv_id`, `label`
 - [ ] Kiểm tra không có NaN trong features
-- [ ] Code push lên GitHub branch `M3-matching`
+- [ ] Code chuẩn bị dữ liệu M3 được kiểm tra trên nhánh `M3-feature`
 - [ ] README.md cập nhật hướng dẫn chạy
 - [ ] Poster A2: trình bày 14 features + lý do thiết kế
 - [ ] Hugging Face dataset: upload 6 bảng Parquet (papers, references, elements, hierarchy, bibtex, predictions)

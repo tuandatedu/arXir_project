@@ -13,9 +13,9 @@ quy định Top-5, MRR@5 và sáu bảng Parquet của dataset cuối cùng.
 
 | Phần | Code / trách nhiệm | Tài liệu |
 | --- | --- | --- |
-| M1 | `src/m1_crawling/`: metadata, mọi version `.tex/.bib`, references Semantic Scholar | [README M1](src/m1_crawling/README.md) |
+| M1 | `src/m1_crawling/`: metadata, mọi version `.tex/.bib`, references Semantic Scholar | [README M1](src/m1_crawling/README.md) · [Tài liệu bổ sung](docs/m1/README.md) |
 | M2 | `src/m2_parsing/`: đường biên dịch, hierarchy, cleanup, BibTeX và dedup | [README M2](src/m2_parsing/README.md) |
-| M3 | `src/m3_matching/`: dữ liệu cặp, huấn luyện, đánh giá và Top-5 | [README M3](src/m3_matching/README.md) · [hướng dẫn matching](src/m3_matching/MATCHING_M3.md) |
+| M3 | `src/m3_matching/`: dữ liệu cặp, huấn luyện, đánh giá và Top-5 | [README M3](src/m3_matching/README.md) · [Hướng dẫn chuẩn bị dữ liệu](src/m3_matching/MATCHING_M3.md) |
 | Utils / schema | `src/common/`: ID, I/O, schema phẳng và đo tài nguyên | [README chung](src/common/README.md) |
 | Hugging Face | Thành viên xuất bản tích hợp năm bảng M1/M2 với `predictions` của ML | [Checklist + dataset card](docs/huggingface/README.md) |
 
@@ -23,9 +23,12 @@ Luồng đọc: README này tổng quan M1–M3 → README Milestone 3 trong b�
 trình bày đầy đủ Data Preparation và Machine Learning & Evaluation → tài liệu
 kỹ thuật M3 Machine Learning & Evaluation được liên kết từ README Milestone 3 khi cần chi tiết ML.
 
-Phần ML dùng các feature/nhãn do upstream bàn giao, không nhận là tác giả
-Cleaning, Labeling hoặc Feature Engineering. Không đưa references thiếu
-arXiv ID vào pool M3. Công trình đúng nằm ngoài pool vẫn có thể không ghép được.
+`M3-feature` là nhánh nguồn cho Cleaning, Labeling và Feature Engineering.
+`M3-model` tiếp nhận các bảng cặp đã khóa từ quy trình đó để huấn luyện, đánh
+giá và xuất dự đoán. Candidate pool chỉ gồm references có arXiv ID hợp lệ.
+
+Xem [mục lục notebooks](notebooks/README.md) để chạy các bước chuẩn bị dữ liệu
+của từng milestone trên Colab.
 
 Quy trình M3 hiện hành:
 `Cleaning → Labeling → 14 Features → Chọn 13 Features → Train LR13/LightGBM13 → Validation → Test → Top-5 Predictions`.
@@ -128,7 +131,6 @@ Chi tiết: [hướng dẫn matching](src/m3_matching/MATCHING_M3.md).
 
    `run_arxiv_only --help` là CLI crawler thực có; không đồng nhất
    crawler arXiv với việc đã chạy cả Semantic Scholar.
-
 2. Thành viên M2 đặt checkpoint/tables đúng cấu trúc và dùng CLI thật:
 
    ```powershell
@@ -141,9 +143,9 @@ Chi tiết: [hướng dẫn matching](src/m3_matching/MATCHING_M3.md).
    quyền đọc checkpoint M1 của các range đã chọn. Bài hoặc phiên bản không có
    LaTeX được ghi nhận là empty và bỏ qua phần chuẩn hóa.
 
-3. Thành viên M3 dữ liệu chuẩn bị nhãn/14 features theo tài liệu của họ;
-   ML tiếp nhận năm pair datasets đã khóa, giữ nguyên GT và pool.
-
+3. Thành viên M3 dữ liệu dùng [notebook M3](notebooks/m3/M3_matching.ipynb)
+   để chuẩn bị nhãn và 14 features. ML tiếp nhận năm pair datasets đã khóa,
+   giữ nguyên GT và pool.
 4. Kiểm tra nguồn, rồi chạy từng phase ML với **một RunId mới**:
 
    ```powershell
@@ -168,9 +170,15 @@ từng Python module.
 Hugging Face tổng thể vẫn có stub. Hướng dẫn cũ trong tài liệu thành viên không
 thay cho runner M3 Machine Learning & Evaluation này.
 
-## Kết quả chính thức đã khóa và giới hạn
+## MRR@5 chính thức và kết quả V2 lưu trữ
 
-Đọc từ [bằng chứng chính thức](submission/m3_ml/), không train/tính lại Test khi viết README:
+MRR@5 của run mới lấy trung bình trên các query `(arxiv_id, citation_key)`
+có đúng một cặp dương và GT trong candidate pool. Match hạng 1–5 nhận
+`1/rank`, match hạng 6 trở đi nhận 0. Query không có match hợp lệ được loại
+khỏi mẫu số. Nếu không có match nào thì kết quả là `null`. [QA Milestone 3, STT 4](https://docs.google.com/spreadsheets/d/11UDWf52DitCDrV386WkYK0ZySqTGQSCRnEwQ37u9uyQ/edit?gid=1061532440&range=A5:C5)
+
+Số liệu dưới đây giữ nguyên theo quy ước cũ của [run V2 đã khóa](submission/m3_ml/).
+Chúng là bằng chứng lịch sử và chưa được tính lại theo STT 4.
 
 | Hạng mục | Kết quả |
 | --- | --- |
@@ -185,8 +193,7 @@ LR13 đạt MRR@5 cao nhất trên Validation (**0.588710**). Theo
 và LightGBM13 đều đạt **0.833333** trên Test; vì vậy chưa có bằng chứng LR13
 vượt baseline trên Test.
 
-LR13 được chọn trước Test. GT null có RR=0 theo metric đang dùng; đây không
-phải accuracy hoặc mô hình abstention. Nhãn tự động có thể dựa vào DOI/title/
+LR13 được chọn trước Test. Nhãn tự động có thể dựa vào DOI/title/
 author/year; bỏ feature `doi_match` không tự loại hết bias của nhãn.
 
 **Giới hạn bắt buộc công khai:** 120 Train publications chưa xác minh provenance
