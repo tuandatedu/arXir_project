@@ -903,6 +903,7 @@ def test_pipeline_cleans_staging_on_write_failure(tmp_path, monkeypatch):
 
     tables, labels_dir = _write_pipeline_fixture(tmp_path)
     out_dir = tmp_path / "prepared"
+    labels_before = _tree_hashes(labels_dir)
 
     def boom(*args, **kwargs):
         raise RuntimeError("simulated write failure")
@@ -980,6 +981,7 @@ def test_pipeline_cleans_staging_on_late_failure(tmp_path, monkeypatch):
 
     tables, labels_dir = _write_pipeline_fixture(tmp_path)
     out_dir = tmp_path / "prepared"
+    labels_before = _tree_hashes(labels_dir)
 
     def boom(*args, **kwargs):
         raise RuntimeError("late report failure")
@@ -993,6 +995,7 @@ def test_pipeline_cleans_staging_on_late_failure(tmp_path, monkeypatch):
 
     assert not out_dir.exists()
     assert not list(tmp_path.glob("prepared.staging-*"))
+    assert _tree_hashes(labels_dir) == labels_before
     assert not (tmp_path / "prepared.lock").exists()
 
 

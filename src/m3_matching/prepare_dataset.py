@@ -270,6 +270,29 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _commit_auto_labels(staging_dir: Path, labels_dir: Path) -> None:
+    """Commit thư mục automatic từ labels staging sang labels_dir."""
+    src = Path(staging_dir) / "automatic"
+    dest = Path(labels_dir) / "automatic"
+    if not src.exists():
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    backup = None
+    if dest.exists():
+        backup = dest.with_name(
+            f"{dest.name}.bak-{time.strftime('%Y%m%dT%H%M%S')}"
+        )
+        os.replace(dest, backup)
+    try:
+        os.replace(src, dest)
+    except Exception:
+        if backup is not None and not dest.exists():
+            os.replace(backup, dest)
+        raise
+    shutil.rmtree(staging_dir, ignore_errors=True)
+
+
 def _label_hashes(labels_dir: Path) -> dict[str, str]:
     """SHA-256 của mọi file label (kể cả file rỗng) + zip automatic cũ."""
     labels_dir = Path(labels_dir)
@@ -360,8 +383,24 @@ def _code_provenance() -> dict[str, Any]:
             dependencies[module_name] = __import__(module_name).__version__
         except (ImportError, AttributeError):
             dependencies[module_name] = None
+    root = Path(__file__).resolve().parents[2]
+    source_files = [
+        "src/m3_matching/prepare_dataset.py",
+        "src/m3_matching/labelling.py",
+        "src/m3_matching/dataset.py",
+        "src/m3_matching/features.py",
+        "src/m3_matching/split.py",
+        "src/m3_matching/audit_snapshot.py",
+        "src/m3_matching/weak_negative.py",
+    ]
+    source_sha256 = {
+        rel: _sha256(root / rel)
+        for rel in source_files
+        if (root / rel).is_file()
+    }
     return {
         "commit": _code_commit(),
+        "source_sha256": source_sha256,
         "dirty": bool(status and status.strip()) if status is not None else None,
         "dirty_sha256": (
             hashlib.sha256(status.encode("utf-8")).hexdigest()
@@ -378,6 +417,17 @@ def _partition_sha(partition_map: dict[str, str]) -> str:
 
     payload = json.dumps(partition_map, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _read_expected_ids(path: Path) -> set[str]:
+    text = Path(path).read_text(encoding="utf-8-sig")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        data = [line.strip() for line in text.splitlines() if line.strip()]
+    if not isinstance(data, list):
+        raise ValueError(f"Expected IDs file phải là JSON list hoặc text: {path}")
+    return {str(item) for item in data}
 
 
 def _resolve_final_dir(
@@ -976,11 +1026,21 @@ def _run_preparation_pipeline_impl(
     )
     LOG.info("Đã kiểm tra Hạn mức (Quota) của thầy: ĐẠT CHUẨN 100%%!")
 
-    # Chỉ ghi auto labels sau khi mọi preflight/quota đã pass.
-    for pid, rows in auto_labels_to_save.items():
-        save_labels(pid, rows, labels_dir)
+    # Ghi auto labels vào staging; chỉ commit vào labels_dir sau khi snapshot publish.
+    labels_staging = None
     if auto_labels_to_save:
-        LOG.info("Đã lưu %d auto label files", len(auto_labels_to_save))
+        labels_staging = labels_dir.with_name(
+            f"{labels_dir.name}.staging-{os.getpid()}"
+        )
+        if labels_staging.exists():
+            shutil.rmtree(labels_staging)
+        labels_staging.mkdir(parents=True, exist_ok=True)
+        for pid, rows in auto_labels_to_save.items():
+            save_labels(pid, rows, labels_staging)
+        LOG.info(
+            "Đã chuẩn bị %d auto label files trong staging",
+            len(auto_labels_to_save),
+        )
 
     # 5. Phân chia tập dữ liệu train / valid / test
     partition_map = split_publications(labels, seed=seed, k=k)
@@ -1022,6 +1082,8 @@ def _run_preparation_pipeline_impl(
         )
     except Exception:
         shutil.rmtree(write_dir, ignore_errors=True)
+        if labels_staging is not None:
+            shutil.rmtree(labels_staging, ignore_errors=True)
         raise
 
     # Nguồn bất biến không được đổi giữa lúc đọc và lúc publish.
@@ -1159,7 +1221,9 @@ def _run_preparation_pipeline_impl(
         }
 
         source_hashes = dict(immutable_input_sha256)
-        labels_sha256_after = _label_hashes(labels_dir)
+        labels_sha256_after = _label_hashes(
+            labels_staging if labels_staging is not None else labels_dir
+        )
 
         weak_negative_pairs = 0
         for pid, rows in labels.items():
@@ -1227,6 +1291,8 @@ def _run_preparation_pipeline_impl(
         write_json(report_path, report)
     except Exception:
         shutil.rmtree(write_dir, ignore_errors=True)
+        if labels_staging is not None:
+            shutil.rmtree(labels_staging, ignore_errors=True)
         raise
 
     # Schema sidecar + verify sâu + manifest bền vững trước khi publish.
@@ -1293,6 +1359,8 @@ def _run_preparation_pipeline_impl(
         output_hashes["manifest.json"] = _sha256(write_dir / "manifest.json")
     except Exception:
         shutil.rmtree(write_dir, ignore_errors=True)
+        if labels_staging is not None:
+            shutil.rmtree(labels_staging, ignore_errors=True)
         raise
 
     # Publish nguyên thư mục. Nếu staging khác filesystem (ví dụ local -> Drive),
@@ -1366,7 +1434,9 @@ def _run_preparation_pipeline_impl(
             "Hash sau publish không khớp manifest; đã cách ly snapshot lỗi "
             f"tại {corrupt}."
         )
-    prepared_dataset_dir = final_dir
+    if labels_staging is not None:
+        _commit_auto_labels(labels_staging, labels_dir)
+        LOG.info("Đã commit auto labels -> %s", labels_dir)
     prepared_dataset_dir = final_dir
     report_path = final_dir / "dataset_report.json"
     manifest_path = final_dir / "manifest.json"
@@ -1442,23 +1512,24 @@ def run_preparation_pipeline(
     """Entry point có lock theo final_dir để tránh 2 run ghi cùng snapshot."""
     final_dir = _resolve_final_dir(tables_dir, prepared_dataset_dir)
     with _snapshot_lock(final_dir):
-        return _run_preparation_pipeline_impl(
-            tables_dir=tables_dir,
-            labels_dir=labels_dir,
-            k=k,
-            seed=seed,
-            demo=demo,
-            max_auto=max_auto,
-            elements_path=elements_path,
-            elements_zip=elements_zip,
-            prepared_dataset_dir=prepared_dataset_dir,
-            overwrite=overwrite,
-            n_publications_total=n_publications_total,
-            expected_publication_ids=expected_publication_ids,
-            allow_degraded_elements=allow_degraded_elements,
-            require_elements=require_elements,
-            staging_dir=staging_dir,
-        )
+        with _snapshot_lock(labels_dir):
+                return _run_preparation_pipeline_impl(
+                tables_dir=tables_dir,
+                labels_dir=labels_dir,
+                k=k,
+                seed=seed,
+                demo=demo,
+                max_auto=max_auto,
+                elements_path=elements_path,
+                elements_zip=elements_zip,
+                prepared_dataset_dir=prepared_dataset_dir,
+                overwrite=overwrite,
+                n_publications_total=n_publications_total,
+                expected_publication_ids=expected_publication_ids,
+                allow_degraded_elements=allow_degraded_elements,
+                require_elements=require_elements,
+                staging_dir=staging_dir,
+            )
 
 
 def main() -> None:
@@ -1490,6 +1561,12 @@ def main() -> None:
         help="Tổng số publication được giao (manifest M1) dùng làm mẫu số quota auto 10%; bắt buộc trừ --demo",
     )
     parser.add_argument(
+        "--expected-ids-file",
+        type=Path,
+        default=None,
+        help="File JSON list hoặc text (mỗi dòng 1 arxiv_id) để kiểm membership M1",
+    )
+    parser.add_argument(
         "--require-elements",
         action="store_true",
         help="Fail nếu không có/nội dung elements (production; mặc định chỉ degraded warning)",
@@ -1518,6 +1595,11 @@ def main() -> None:
         prepared_dataset_dir=args.prepared_dataset_dir,
         overwrite=args.overwrite,
         n_publications_total=args.n_publications_total,
+        expected_publication_ids=(
+            _read_expected_ids(args.expected_ids_file)
+            if args.expected_ids_file is not None
+            else None
+        ),
         require_elements=args.require_elements,
         staging_dir=args.staging_dir,
     )

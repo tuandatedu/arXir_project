@@ -25,6 +25,7 @@ from typing import Any
 
 from src.common.ids import normalize_arxiv_id
 from src.common.io import read_json
+from src.m3_matching.features import feature_names
 
 LOG = logging.getLogger(__name__)
 
@@ -93,13 +94,14 @@ def audit_prepared_snapshot(
 
     def add_error(message: str) -> None:
         report["n_errors"] += 1
-        if max_errors <= 0 or len(errors) < max_errors:
+        if max_errors > 0 and len(errors) < max_errors:
             errors.append(message)
 
     pub_splits: dict[str, set[str]] = {}
     total_rows = 0
     total_positives = 0
     seen_queries: set[tuple[str, str]] = set()
+    split_feature_sums = {name: 0.0 for name in feature_names()}
 
     for split in ("train", "valid", "test"):
         path = prepared_dir / f"{split}_pairs.parquet"
@@ -109,16 +111,23 @@ def audit_prepared_snapshot(
 
         rows = 0
         positives = 0
+        part_feature_sums = {name: 0.0 for name in feature_names()}
         split_queries: set[tuple[str, str]] = set()
         refs_by_query: dict[tuple[str, str], set[str]] = {}
+        query_gt: dict[tuple[str, str], str | None] = {}
+        query_positives: dict[tuple[str, str], int] = {}
         columns = [
             "arxiv_id", "partition", "citation_key",
             "ref_arxiv_id", "groundtruth_arxiv_id", "label",
-        ]
+        ] + feature_names()
         for batch in pq.ParquetFile(path).iter_batches(
             batch_size=batch_size, columns=columns
         ):
             data = batch.to_pydict()
+            for name in feature_names():
+                part_feature_sums[name] += float(
+                    batch.column(name).to_numpy(zero_copy_only=False).sum()
+                )
             for pid, partition, key, ref_id, gt, label in zip(
                 data["arxiv_id"],
                 data["partition"],
@@ -167,6 +176,15 @@ def audit_prepared_snapshot(
                 query = (pid, key)
                 split_queries.add(query)
                 seen_queries.add(query)
+                if query in query_gt and query_gt[query] != gt_norm:
+                    add_error(f"{split}: GT không nhất quán trong query: {pid}/{key}")
+                query_gt[query] = gt_norm
+                if int(label) == 1:
+                    if gt_norm is None:
+                        add_error(f"{split}: positive thiếu GT: {pid}/{key}")
+                    query_positives[query] = query_positives.get(query, 0) + 1
+                    if query_positives[query] > 1:
+                        add_error(f"{split}: query có >1 positive: {pid}/{key}")
                 refs = refs_by_query.setdefault(query, set())
                 if ref_norm is not None and ref_norm in refs:
                     add_error(
@@ -186,9 +204,21 @@ def audit_prepared_snapshot(
                     f"{split}: candidate set sai cho {pid}/{key}: "
                     f"missing={len(expected - refs)}, extra={len(refs - expected)}"
                 )
+            gt = query_gt.get((pid, key))
+            pos = query_positives.get((pid, key), 0)
+            if gt is not None and gt in expected and pos != 1:
+                add_error(
+                    f"{split}: query GT trong pool nhưng pos={pos}: {pid}/{key}"
+                )
+            if (gt is None or gt not in expected) and pos != 0:
+                add_error(
+                    f"{split}: query không có GT trong pool nhưng pos={pos}: {pid}/{key}"
+                )
 
         total_rows += rows
         total_positives += positives
+        for name, value in part_feature_sums.items():
+            split_feature_sums[name] += value
         report["splits"][split] = {
             "rows": rows,
             "positives": positives,
@@ -209,11 +239,16 @@ def audit_prepared_snapshot(
     if dataset_pairs.is_file():
         ds_rows = 0
         ds_pos = 0
+        ds_features = {name: 0.0 for name in feature_names()}
         for batch in pq.ParquetFile(dataset_pairs).iter_batches(
-            batch_size=batch_size, columns=["label"]
+            batch_size=batch_size, columns=["label"] + feature_names()
         ):
             ds_rows += batch.num_rows
             ds_pos += int(batch.column("label").to_numpy(zero_copy_only=False).sum())
+            for name in feature_names():
+                ds_features[name] += float(
+                    batch.column(name).to_numpy(zero_copy_only=False).sum()
+                )
         if ds_rows != total_rows:
             add_error(
                 f"dataset_pairs rows != union splits: {ds_rows} != {total_rows}"
@@ -223,7 +258,13 @@ def audit_prepared_snapshot(
                 f"dataset_pairs positives != union splits: "
                 f"{ds_pos} != {total_positives}"
             )
-        report["dataset_pairs"] = {"rows": ds_rows, "positives": ds_pos}
+        for name, value in split_feature_sums.items():
+            if abs(value - ds_features.get(name, 0.0)) > 1e-6:
+                add_error(f"dataset_pairs feature sum lệch split: {name}")
+        report["dataset_pairs"] = {
+            "rows": ds_rows, "positives": ds_pos,
+            "feature_sums": ds_features,
+        }
 
     if labels_dir is not None:
         from src.m3_matching.labelling import load_labels
@@ -252,23 +293,41 @@ def audit_prepared_snapshot(
         report["label_queries_missing"] = len(missing_queries)
 
     manifest_path = prepared_dir / "manifest.json"
-    if verify_manifest and manifest_path.is_file():
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        expected_hashes = manifest.get("output_sha256", {})
-        actual_hashes = {
-            item.name: _file_sha256(item)
-            for item in sorted(prepared_dir.iterdir())
-            if item.is_file() and item.name != "manifest.json"
-        }
-        if expected_hashes:
+    if verify_manifest:
+        if not manifest_path.is_file():
+            add_error(f"Thiếu manifest.json: {manifest_path}")
+        else:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            expected_hashes = manifest.get("output_sha256") or {}
+            required_names = {
+                "dataset_pairs.parquet", "train_pairs.parquet",
+                "valid_pairs.parquet", "test_pairs.parquet",
+                "unknown.parquet", "auto_abstentions.parquet",
+                "dataset_report.json", "schema.json", "partition_map.json",
+            }
+            manifest_ok = True
+            if manifest.get("completion") is not True:
+                add_error("Manifest thiếu completion=true")
+                manifest_ok = False
+            if not expected_hashes:
+                add_error("Manifest output_sha256 rỗng")
+                manifest_ok = False
+            missing = sorted(required_names - set(expected_hashes))
+            if missing:
+                add_error(f"Manifest thiếu hash file bắt buộc: {missing}")
+                manifest_ok = False
+            actual_hashes = {
+                item.name: _file_sha256(item)
+                for item in sorted(prepared_dir.iterdir())
+                if item.is_file() and item.name != "manifest.json"
+            }
             for name, expected in expected_hashes.items():
                 if name == "manifest.json":
                     continue
                 if actual_hashes.get(name) != expected:
                     add_error(f"Hash lệch manifest: {name}")
-        report["manifest_verified"] = True
-    elif verify_manifest:
-        add_error(f"Thiếu manifest.json: {manifest_path}")
+                    manifest_ok = False
+            report["manifest_verified"] = manifest_ok
 
     if report["n_errors"]:
         report["status"] = "FAIL"

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import json
 import logging
 from pathlib import Path
@@ -88,6 +89,9 @@ def _write_variant(
     input_rows = output_rows = positive_rows = dropped_rows = 0
     input_positives = 0
     weak_queries_seen: set[str] = set()
+    tmp_path = output_path.with_name(output_path.name + ".tmp")
+    if tmp_path.exists():
+        tmp_path.unlink()
     writer = None
     try:
         parquet = pq.ParquetFile(pairs_path)
@@ -142,25 +146,33 @@ def _write_variant(
                 )
                 if writer is None:
                     writer = pq.ParquetWriter(
-                        output_path, schema, compression="zstd"
+                        tmp_path, schema, compression="zstd"
                     )
                 writer.write_batch(filtered)
+    except Exception:
+        if writer is not None:
+            writer.close()
+            writer = None
+        tmp_path.unlink(missing_ok=True)
+        raise
     finally:
         if writer is not None:
             writer.close()
 
     if writer is None:
         pq.write_table(
-            pa.Table.from_pylist([], schema=schema), output_path,
+            pa.Table.from_pylist([], schema=schema), tmp_path,
             compression="zstd",
         )
 
     if positive_rows != input_positives:
+        tmp_path.unlink(missing_ok=True)
         raise RuntimeError(
             "Biến thể làm đổi số positive: "
             f"{positive_rows} != {input_positives}."
         )
 
+    os.replace(tmp_path, output_path)
     dropped_rows = input_rows - output_rows
     return {
         "input_rows": input_rows,
@@ -209,6 +221,9 @@ def create_doi_ablation_variant(
         if field_idx < 0:
             raise ValueError(f"{path} không có cột doi_match.")
         doi_type = schema.field(field_idx).type
+        tmp_path = out_path.with_name(out_path.name + ".tmp")
+        if tmp_path.exists():
+            tmp_path.unlink()
         writer = None
         rows = 0
         try:
@@ -221,18 +236,25 @@ def create_doi_ablation_variant(
                 new_batch = pa.RecordBatch.from_arrays(arrays, schema=batch.schema)
                 if writer is None:
                     writer = pq.ParquetWriter(
-                        out_path, schema, compression="zstd"
+                        tmp_path, schema, compression="zstd"
                     )
                 writer.write_batch(new_batch)
                 rows += batch.num_rows
+        except Exception:
+            if writer is not None:
+                writer.close()
+                writer = None
+            tmp_path.unlink(missing_ok=True)
+            raise
         finally:
             if writer is not None:
                 writer.close()
         if writer is None:
             pq.write_table(
-                pa.Table.from_pylist([], schema=schema), out_path,
+                pa.Table.from_pylist([], schema=schema), tmp_path,
                 compression="zstd",
             )
+        os.replace(tmp_path, out_path)
         report["splits"][split] = {"rows": rows, "output": str(out_path)}
         LOG.info("Đã tạo DOI ablation cho %s -> %s", split, out_path)
 
