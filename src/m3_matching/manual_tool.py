@@ -610,6 +610,11 @@ def import_manual_csv(
         )
 
     labels_dir = labels_dir or (DATA_DIR / "labels")
+    lock_path = Path(labels_dir).parent / f"{Path(labels_dir).name}.lock"
+    if lock_path.exists():
+        raise RuntimeError(
+            f"Pipeline đang giữ labels lock: {lock_path}. Chờ run hiện tại xong."
+        )
     labels_dir.mkdir(
         parents=True,
         exist_ok=True,

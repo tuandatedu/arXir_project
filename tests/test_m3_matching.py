@@ -41,6 +41,7 @@ from src.m3_matching.labelling import (
     validate_label_quota,
 )
 from src.m3_matching.manual_tool import export_manual_template, import_manual_csv
+from src.m3_matching.weak_negative import create_weak_negative_bundle
 from src.m3_matching.prepare_dataset import run_preparation_pipeline
 from src.m3_matching.split import split_publications
 from src.m3_matching.weak_negative import create_doi_ablation_variant, create_weak_negative_variants
@@ -917,6 +918,7 @@ def test_pipeline_cleans_staging_on_write_failure(tmp_path, monkeypatch):
 
     assert not out_dir.exists()
     assert not list(tmp_path.glob("prepared.staging-*"))
+    assert _tree_hashes(labels_dir) == labels_before
 
 
 def test_pipeline_keeps_empty_manual_paper_out_of_auto(tmp_path):
@@ -1220,3 +1222,265 @@ def test_pipeline_require_elements_rejects_missing(tmp_path):
             prepared_dataset_dir=tmp_path / "prepared",
             n_publications_total=7, require_elements=True,
         )
+
+
+def test_pipeline_split_failure_cleans_labels_staging(tmp_path, monkeypatch):
+    import src.m3_matching.prepare_dataset as prepare_module
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    labels_before = _tree_hashes(labels_dir)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("split failure")
+
+    monkeypatch.setattr(prepare_module, "split_publications", boom)
+    with pytest.raises(RuntimeError, match="split failure"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=out_dir, n_publications_total=7,
+        )
+
+    assert _tree_hashes(labels_dir) == labels_before
+    assert not list(tmp_path.glob("labels.staging-*"))
+    assert not out_dir.exists()
+
+
+def test_pipeline_labels_hash_includes_manual(tmp_path):
+    import src.m3_matching.prepare_dataset as prepare_module
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir, n_publications_total=7,
+    )
+    report = read_json(out_dir / "dataset_report.json")
+    expected = prepare_module._label_hashes(labels_dir)
+    assert report["labels_sha256_after"] == expected
+    assert any("/manual/" in key for key in expected)
+
+
+def test_pipeline_rolls_back_snapshot_if_commit_labels_fails(tmp_path, monkeypatch):
+    import src.m3_matching.prepare_dataset as prepare_module
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    labels_before = _tree_hashes(labels_dir)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("commit labels failure")
+
+    monkeypatch.setattr(prepare_module, "_commit_auto_labels", boom)
+    with pytest.raises(RuntimeError, match="commit labels failure"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=out_dir, n_publications_total=7,
+        )
+
+    assert not (out_dir / "manifest.json").exists()
+    assert _tree_hashes(labels_dir) == labels_before
+    assert not list(tmp_path.glob("labels.staging-*"))
+    assert not (tmp_path / "prepared.lock").exists()
+
+
+def test_pipeline_archives_source_bytes(tmp_path):
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir, n_publications_total=7,
+    )
+    assert (out_dir / "source"/"labels"/"manual"/"man.001.json").is_file()
+    assert (out_dir / "source"/"labels"/"automatic"/"auto.001.json").is_file()
+    assert (out_dir / "source"/"tables"/"bibtex.json").is_file()
+    manifest = read_json(out_dir / "manifest.json")
+    assert "source/labels/manual/man.001.json" in manifest["output_sha256"]
+    assert "source/tables/bibtex.json" in manifest["output_sha256"]
+
+
+def test_recover_labels_journal_commits_when_snapshot_exists(tmp_path):
+    import src.m3_matching.prepare_dataset as prepare_module
+
+    labels_dir = tmp_path / "labels"
+    save_labels("man.001", [{
+        "citation_key": "k1", "groundtruth_arxiv_id": "ref.1",
+        "label_status": "match", "source": "manual",
+    }], labels_dir)
+    staging = tmp_path / "labels.staging-test"
+    save_labels("auto.001", [{
+        "citation_key": "k1", "groundtruth_arxiv_id": None,
+        "label_status": "auto_no_match", "source": "auto",
+    }], staging)
+    snapshot = tmp_path / "prepared"
+    snapshot.mkdir()
+    (snapshot / "manifest.json").write_text("{}", encoding="utf-8")
+    expected = prepare_module._combined_label_hashes(labels_dir, staging)
+    prepare_module._write_commit_journal(labels_dir, snapshot, staging, expected)
+
+    prepare_module._recover_labels_journal(labels_dir)
+
+    assert prepare_module._label_hashes(labels_dir) == expected
+    assert not staging.exists()
+    assert not prepare_module._commit_journal_path(labels_dir).exists()
+
+
+def test_recover_labels_journal_discards_without_snapshot(tmp_path):
+    import src.m3_matching.prepare_dataset as prepare_module
+
+    labels_dir = tmp_path / "labels"
+    save_labels("man.001", [{
+        "citation_key": "k1", "groundtruth_arxiv_id": "ref.1",
+        "label_status": "match", "source": "manual",
+    }], labels_dir)
+    before = prepare_module._label_hashes(labels_dir)
+    staging = tmp_path / "labels.staging-test"
+    save_labels("auto.001", [{
+        "citation_key": "k1", "groundtruth_arxiv_id": None,
+        "label_status": "auto_no_match", "source": "auto",
+    }], staging)
+    prepare_module._write_commit_journal(
+        labels_dir, tmp_path / "missing_snapshot", staging, {}
+    )
+
+    prepare_module._recover_labels_journal(labels_dir)
+
+    assert prepare_module._label_hashes(labels_dir) == before
+    assert not staging.exists()
+    assert not prepare_module._commit_journal_path(labels_dir).exists()
+
+
+def test_weak_negative_bundle_publishes_manifest(tmp_path):
+    import hashlib
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir, n_publications_total=7,
+    )
+    bundle_dir = tmp_path / "weak_bundle"
+    report = create_weak_negative_bundle(
+        out_dir, bundle_dir, keep_fraction=0.5, seed=42
+    )
+    assert (bundle_dir / "weak_negative_variants.json").is_file()
+    assert report["output_sha256"]
+    assert not list(tmp_path.glob("weak_bundle.tmp-*"))
+    bundle_manifest = read_json(bundle_dir / "bundle_manifest.json")
+    for name, expected in bundle_manifest["files"].items():
+        actual = hashlib.sha256((bundle_dir / name).read_bytes()).hexdigest()
+        assert actual == expected
+
+
+def test_manual_import_refuses_active_pipeline_lock(tmp_path):
+    csv_path = tmp_path / "review.csv"
+    csv_path.write_text("citation_key,groundtruth_arxiv_id,review_status\\n", encoding="utf-8")
+    labels_dir = tmp_path / "labels"
+    (tmp_path / "labels.lock").write_text("busy", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="labels lock"):
+        import_manual_csv(csv_path, "test.007", labels_dir=labels_dir)
+
+
+def test_pipeline_rejects_m2_manifest_hash_mismatch(tmp_path):
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    manifest = tmp_path / "m2_manifest.json"
+    write_json(manifest, {"input_sha256": {"bibtex.json": "deadbeef"}})
+    with pytest.raises(ValueError, match="M2 manifest lệch"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=tmp_path / "prepared",
+            n_publications_total=7, m2_manifest_path=manifest,
+        )
+
+
+def test_pipeline_detects_manual_label_mutation(tmp_path, monkeypatch):
+    import src.m3_matching.prepare_dataset as prepare_module
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    original = prepare_module.build_query_stats
+
+    def mutate_then_build(*args, **kwargs):
+        path = labels_dir / "manual" / "man.001.json"
+        rows = read_json(path)
+        rows[0]["groundtruth_arxiv_id"] = "ref.2"
+        write_json(path, rows)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(prepare_module, "build_query_stats", mutate_then_build)
+    with pytest.raises(RuntimeError, match="Manual labels bị thay đổi"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=out_dir, n_publications_total=7,
+        )
+    assert not out_dir.exists()
+    assert not list(tmp_path.glob("prepared.staging-*"))
+
+
+def test_pipeline_recovers_journal_before_overwrite_guard(tmp_path):
+    import src.m3_matching.prepare_dataset as prepare_module
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    out_dir.mkdir()
+    (out_dir / "manifest.json").write_text("{}", encoding="utf-8")
+    staging = labels_dir.with_name("labels.staging-test")
+    save_labels("auto.999", [{
+        "citation_key": "k0", "groundtruth_arxiv_id": None,
+        "label_status": "auto_no_match", "source": "auto",
+    }], staging)
+    expected = prepare_module._combined_label_hashes(labels_dir, staging)
+    prepare_module._write_commit_journal(
+        labels_dir, out_dir, staging, expected
+    )
+
+    with pytest.raises(FileExistsError, match="refusing to overwrite"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=out_dir, n_publications_total=7,
+        )
+
+    assert prepare_module._label_hashes(labels_dir) == expected
+    assert not staging.exists()
+    assert not prepare_module._commit_journal_path(labels_dir).exists()
+
+
+def test_pipeline_writes_pre_publish_audit(tmp_path):
+    import hashlib
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir, n_publications_total=7,
+    )
+    audit = read_json(out_dir / "audit_report.json")
+    assert audit["status"] == "PASS"
+    manifest = read_json(out_dir / "manifest.json")
+    assert manifest["audit_status"] == "PASS"
+    assert manifest["audit_sha256"] == hashlib.sha256(
+        (out_dir / "audit_report.json").read_bytes()
+    ).hexdigest()
+    assert manifest["labels_sha256_after"] == read_json(
+        out_dir / "dataset_report.json"
+    )["labels_sha256_after"]
+
+
+def test_audit_detects_groundtruth_mismatch(tmp_path):
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir, n_publications_total=7,
+    )
+    path = labels_dir / "manual" / "man.001.json"
+    rows = read_json(path)
+    rows[0]["groundtruth_arxiv_id"] = "ref.2"
+    write_json(path, rows)
+
+    report = audit_prepared_snapshot(
+        out_dir, tables, labels_dir=labels_dir, verify_manifest=False
+    )
+    assert report["status"] == "FAIL"
+    assert any("GT snapshot khác GT label gốc" in error for error in report["errors"])
+

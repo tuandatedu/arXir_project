@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -270,19 +271,35 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _commit_auto_labels(staging_dir: Path, labels_dir: Path) -> None:
-    """Commit thư mục automatic từ labels staging sang labels_dir."""
+def _run_id() -> str:
+    """ID duy nhất cho mỗi lần chạy (tránh va tên staging/backup)."""
+    return (
+        f"{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}-"
+        f"{uuid.uuid4().hex[:8]}"
+    )
+
+
+def _output_hashes(root: Path) -> dict[str, str]:
+    """SHA-256 của mọi file trong một thư mục, key theo đường dẫn tương đối."""
+    root = Path(root)
+    return {
+        item.relative_to(root).as_posix(): _sha256(item)
+        for item in sorted(root.rglob("*"))
+        if item.is_file()
+    }
+
+
+def _commit_auto_labels(staging_dir: Path, labels_dir: Path) -> Path | None:
+    """Commit automatic từ staging sang labels_dir; trả backup để rollback."""
     src = Path(staging_dir) / "automatic"
     dest = Path(labels_dir) / "automatic"
     if not src.exists():
         shutil.rmtree(staging_dir, ignore_errors=True)
-        return
+        return None
     dest.parent.mkdir(parents=True, exist_ok=True)
     backup = None
     if dest.exists():
-        backup = dest.with_name(
-            f"{dest.name}.bak-{time.strftime('%Y%m%dT%H%M%S')}"
-        )
+        backup = dest.with_name(f"{dest.name}.bak-{_run_id()}")
         os.replace(dest, backup)
     try:
         os.replace(src, dest)
@@ -291,6 +308,83 @@ def _commit_auto_labels(staging_dir: Path, labels_dir: Path) -> None:
             os.replace(backup, dest)
         raise
     shutil.rmtree(staging_dir, ignore_errors=True)
+    return backup
+
+
+def _restore_auto_labels(backup: Path | None, labels_dir: Path) -> None:
+    if backup is None or not Path(backup).exists():
+        return
+    dest = Path(labels_dir) / "automatic"
+    if dest.exists():
+        shutil.rmtree(dest)
+    os.replace(backup, dest)
+
+
+def _commit_journal_path(labels_dir: Path) -> Path:
+    return Path(labels_dir).parent / f"{Path(labels_dir).name}.commit-journal.json"
+
+
+def _write_commit_journal(
+    labels_dir: Path,
+    snapshot_dir: Path,
+    labels_staging: Path,
+    labels_sha256_after: dict[str, str],
+    run_id: str | None = None,
+) -> None:
+    write_json(
+        _commit_journal_path(labels_dir),
+        {
+            "run_id": run_id or _run_id(),
+            "snapshot_dir": str(snapshot_dir),
+            "labels_staging": str(labels_staging),
+            "labels_sha256_after": labels_sha256_after,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        },
+    )
+
+
+def _recover_labels_journal(labels_dir: Path) -> None:
+    """Hoàn tất/rollback commit labels nếu run trước crash giữa publish và commit."""
+    journal = _commit_journal_path(labels_dir)
+    if not journal.is_file():
+        return
+    data = read_json(journal)
+    snapshot = Path(str(data.get("snapshot_dir") or ""))
+    staging = Path(str(data.get("labels_staging") or ""))
+    expected = data.get("labels_sha256_after") or {}
+    if (snapshot / "manifest.json").is_file():
+        backup = None
+        if staging.exists():
+            backup = _commit_auto_labels(staging, labels_dir)
+        if expected and _label_hashes(labels_dir) != expected:
+            _restore_auto_labels(backup, labels_dir)
+            raise RuntimeError(
+                "Recovery labels journal: hash không khớp; cần xử lý thủ công: "
+                f"{journal}"
+            )
+        if backup is not None and backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+        LOG.warning("Đã recovery commit labels từ journal %s", journal)
+    else:
+        shutil.rmtree(staging, ignore_errors=True)
+        LOG.warning("Đã hủy labels staging vì snapshot chưa publish: %s", journal)
+    journal.unlink(missing_ok=True)
+
+
+def _combined_label_hashes(
+    labels_dir: Path, auto_staging: Path | None
+) -> dict[str, str]:
+    """Hash toàn bộ labels: manual + automatic (staging nếu có)."""
+    hashes = _label_hashes(labels_dir)
+    if auto_staging is None:
+        return hashes
+    hashes = {
+        key: value
+        for key, value in hashes.items()
+        if not key.startswith("labels/automatic/")
+    }
+    hashes.update(_label_hashes(auto_staging))
+    return hashes
 
 
 def _label_hashes(labels_dir: Path) -> dict[str, str]:
@@ -312,6 +406,61 @@ def _label_hashes(labels_dir: Path) -> dict[str, str]:
         path = labels_dir / "automatic" / zip_name
         if path.is_file():
             hashes[f"labels/automatic/{zip_name}"] = _sha256(path)
+    return hashes
+
+
+def _manual_hashes(hashes: dict[str, str]) -> dict[str, str]:
+    return {
+        key: value
+        for key, value in hashes.items()
+        if key.startswith("labels/manual/")
+    }
+
+
+def _ensure_manual_unchanged(
+    labels_sha256_before: dict[str, str],
+    labels_dir: Path,
+    context: str,
+) -> None:
+    """Manual labels phải bất biến trong suốt run (kể cả khi có lock)."""
+    expected = _manual_hashes(labels_sha256_before)
+    actual = _manual_hashes(_label_hashes(labels_dir))
+    if actual != expected:
+        raise RuntimeError(
+            f"Manual labels bị thay đổi trong lúc chạy ({context}); "
+            "hủy snapshot để tránh trộn phiên bản."
+        )
+
+
+def _archive_sources(
+    write_dir: Path,
+    labels_dir: Path,
+    tables_dir: Path,
+    labels_staging: Path | None,
+) -> dict[str, str]:
+    """Lưu bytes nguồn labels/tables vào snapshot để tái lập."""
+    source = Path(write_dir) / "source"
+    manual_src = Path(labels_dir) / "manual"
+    auto_src = (Path(labels_staging) if labels_staging is not None else Path(labels_dir)) / "automatic"
+    for sub, src in (("manual", manual_src), ("automatic", auto_src)):
+        if src.exists():
+            dst = source / "labels" / sub
+            dst.mkdir(parents=True, exist_ok=True)
+            for path in sorted(src.iterdir()):
+                if path.is_file() and path.suffix in {".json", ".zip"}:
+                    shutil.copy2(path, dst / path.name)
+    legacy_zip = Path(labels_dir) / "automatic.zip"
+    if legacy_zip.is_file():
+        (source / "labels").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(legacy_zip, source / "labels" / "automatic.zip")
+    tables_dst = source / "tables"
+    tables_dst.mkdir(parents=True, exist_ok=True)
+    for name in ("bibtex.json", "references.json", "references_raw_response.json"):
+        path = Path(tables_dir) / name
+        if path.is_file():
+            shutil.copy2(path, tables_dst / name)
+    hashes = _output_hashes(source)
+    write_json(source / "manifest.json", {"files": hashes})
     return hashes
 
 
@@ -390,8 +539,11 @@ def _code_provenance() -> dict[str, Any]:
         "src/m3_matching/dataset.py",
         "src/m3_matching/features.py",
         "src/m3_matching/split.py",
+        "src/m3_matching/cleaning.py",
+        "src/m3_matching/references_io.py",
         "src/m3_matching/audit_snapshot.py",
         "src/m3_matching/weak_negative.py",
+        "src/common/ids.py",
     ]
     source_sha256 = {
         rel: _sha256(root / rel)
@@ -690,8 +842,8 @@ def _verify_prepared_outputs(
             raise RuntimeError(f"{name} có {got} dòng, kỳ vọng {expected}.")
 
     return {
-        item.name: _sha256(item)
-        for item in sorted(write_dir.iterdir())
+        item.relative_to(write_dir).as_posix(): _sha256(item)
+        for item in sorted(write_dir.rglob("*"))
         if item.is_file()
     }
 
@@ -712,8 +864,15 @@ def _run_preparation_pipeline_impl(
     allow_degraded_elements: bool = False,
     require_elements: bool = False,
     staging_dir: Path | None = None,
+    archive_sources: bool = True,
+    m2_manifest_path: Path | None = None,
 ) -> dict[str, Any]:
     """Quy trình chuẩn bị dữ liệu đầy đủ."""
+    run_id = _run_id()
+    # Recovery phải chạy TRƯỚC guard "output đã tồn tại": nếu run trước crash
+    # sau khi publish nhưng trước khi commit labels, snapshot đã có manifest nên
+    # guard sẽ chặn và journal không bao giờ được xử lý.
+    _recover_labels_journal(labels_dir)
     # Chặn ghi đè TRƯỚC mọi thao tác có thể sửa labels/tables. Trước đây guard
     # nằm sau bước refresh/save auto labels nên một lần chạy bị từ chối vẫn có
     # thể làm đổi labels/automatic/*.json, phá tính nhất quán snapshot.
@@ -749,6 +908,17 @@ def _run_preparation_pipeline_impl(
     immutable_input_sha256 = _immutable_input_hashes(
         tables_dir, elements_zip, resolved_elements_path
     )
+    m2_manifest = None
+    if m2_manifest_path is not None:
+        m2_manifest = read_json(Path(m2_manifest_path))
+        declared = m2_manifest.get("input_sha256", m2_manifest)
+        for key in ("bibtex.json", "references.json", "references_raw_response.json", "elements_zip"):
+            expected = declared.get(key)
+            actual = immutable_input_sha256.get(key)
+            if expected is not None and expected != actual:
+                raise ValueError(
+                    f"M2 manifest lệch {key}: {actual} != {expected}"
+                )
     labels_sha256_before = _label_hashes(labels_dir)
     selected_manual_ids = load_manual_paper_ids(labels_dir)
     code_provenance = _code_provenance()
@@ -1026,22 +1196,6 @@ def _run_preparation_pipeline_impl(
     )
     LOG.info("Đã kiểm tra Hạn mức (Quota) của thầy: ĐẠT CHUẨN 100%%!")
 
-    # Ghi auto labels vào staging; chỉ commit vào labels_dir sau khi snapshot publish.
-    labels_staging = None
-    if auto_labels_to_save:
-        labels_staging = labels_dir.with_name(
-            f"{labels_dir.name}.staging-{os.getpid()}"
-        )
-        if labels_staging.exists():
-            shutil.rmtree(labels_staging)
-        labels_staging.mkdir(parents=True, exist_ok=True)
-        for pid, rows in auto_labels_to_save.items():
-            save_labels(pid, rows, labels_staging)
-        LOG.info(
-            "Đã chuẩn bị %d auto label files trong staging",
-            len(auto_labels_to_save),
-        )
-
     # 5. Phân chia tập dữ liệu train / valid / test
     partition_map = split_publications(labels, seed=seed, k=k)
     partition_map_sha256 = _partition_sha(partition_map)
@@ -1053,6 +1207,23 @@ def _run_preparation_pipeline_impl(
     LOG.info("  - Test set  (%d bài): %s", len(test_pids), test_pids)
     LOG.info("  - Valid set (%d bài): %s", len(valid_pids), valid_pids)
     LOG.info("  - Train set (%d bài): %s", len(train_pids), train_pids)
+
+    # Ghi auto labels vào staging; chỉ commit vào labels_dir sau khi snapshot publish.
+    labels_staging = None
+    if auto_labels_to_save:
+        labels_staging = labels_dir.with_name(
+            f"{labels_dir.name}.staging-{run_id}"
+        )
+        if labels_staging.exists():
+            shutil.rmtree(labels_staging)
+        labels_staging.mkdir(parents=True, exist_ok=True)
+        for pid, rows in auto_labels_to_save.items():
+            save_labels(pid, rows, labels_staging)
+        LOG.info(
+            "Đã chuẩn bị %d auto label files trong staging",
+            len(auto_labels_to_save),
+        )
+
 
     # 6. Sinh tập dữ liệu cặp (Pairs Dataset) với 14 đặc trưng và nhãn 0/1
     LOG.info("Đang sinh tập dữ liệu cặp ứng viên và trích xuất 14 đặc trưng...")
@@ -1066,7 +1237,7 @@ def _run_preparation_pipeline_impl(
             )
         write_dir.mkdir(parents=True, exist_ok=True)
     else:
-        write_dir = final_dir.with_name(f"{final_dir.name}.staging-{os.getpid()}")
+        write_dir = final_dir.with_name(f"{final_dir.name}.staging-{run_id}")
         if write_dir.exists():
             shutil.rmtree(write_dir)
         write_dir.mkdir(parents=True, exist_ok=True)
@@ -1091,10 +1262,22 @@ def _run_preparation_pipeline_impl(
         tables_dir, elements_zip, resolved_elements_path
     ) != immutable_input_sha256:
         shutil.rmtree(write_dir, ignore_errors=True)
+        if labels_staging is not None:
+            shutil.rmtree(labels_staging, ignore_errors=True)
         raise RuntimeError(
             "Nguồn BibTeX/references/raw DOI/elements bị thay đổi trong lúc chạy. "
             "Hủy snapshot để tránh trộn phiên bản."
         )
+
+    try:
+        _ensure_manual_unchanged(
+            labels_sha256_before, labels_dir, "sau khi generate dataset"
+        )
+    except Exception:
+        shutil.rmtree(write_dir, ignore_errors=True)
+        if labels_staging is not None:
+            shutil.rmtree(labels_staging, ignore_errors=True)
+        raise
 
     try:
         # 6b. Xuất RIÊNG các entry "unknown" (chưa xác định reference) cho phương
@@ -1221,8 +1404,11 @@ def _run_preparation_pipeline_impl(
         }
 
         source_hashes = dict(immutable_input_sha256)
-        labels_sha256_after = _label_hashes(
-            labels_staging if labels_staging is not None else labels_dir
+        _ensure_manual_unchanged(
+            labels_sha256_before, labels_dir, "trước khi ghi report"
+        )
+        labels_sha256_after = _combined_label_hashes(
+            labels_dir, labels_staging
         )
 
         weak_negative_pairs = 0
@@ -1274,6 +1460,7 @@ def _run_preparation_pipeline_impl(
             "provenance": code_provenance,
             "seed": seed,
             "k": k,
+            "run_id": run_id,
             "partition_map_sha256": partition_map_sha256,
             "labels_sha256_before": labels_sha256_before,
             "labels_sha256_after": labels_sha256_after,
@@ -1285,6 +1472,7 @@ def _run_preparation_pipeline_impl(
             "elements_status": elements_status,
             "elements_degraded": elements_degraded,
             "elements_required": require_elements,
+            "m2_manifest": m2_manifest,
             "input_sha256": source_hashes,
         }
         report_path = write_dir / "dataset_report.json"
@@ -1295,9 +1483,38 @@ def _run_preparation_pipeline_impl(
             shutil.rmtree(labels_staging, ignore_errors=True)
         raise
 
-    # Schema sidecar + verify sâu + manifest bền vững trước khi publish.
+    # Schema sidecar + verify sâu + audit nội dung + manifest trước khi publish.
     try:
         write_json(write_dir / "partition_map.json", partition_map)
+        archived_hashes: dict[str, str] = {}
+        if archive_sources:
+            archived_hashes = _archive_sources(
+                write_dir, labels_dir, tables_dir, labels_staging
+            )
+            if _manual_hashes(archived_hashes) != _manual_hashes(labels_sha256_before):
+                raise RuntimeError(
+                    "Manual labels trong snapshot khác labels_sha256_before; "
+                    "nguồn đã bị thay đổi trong lúc chạy."
+                )
+            archived_auto = {
+                key: value for key, value in archived_hashes.items()
+                if key.startswith("labels/automatic/")
+            }
+            expected_auto = {
+                key: value for key, value in labels_sha256_after.items()
+                if key.startswith("labels/automatic/")
+            }
+            if archived_auto != expected_auto:
+                raise RuntimeError(
+                    "Auto labels trong snapshot khác labels_sha256_after; "
+                    "không thể đảm bảo snapshot tái lập được."
+                )
+            if archived_hashes.get("labels/automatic.zip") != (
+                labels_sha256_after.get("labels/automatic.zip")
+            ):
+                raise RuntimeError(
+                    "Legacy automatic.zip trong snapshot khác hash đã khóa."
+                )
         import pyarrow.parquet as pq
 
         pairs_schema = pq.ParquetFile(
@@ -1327,9 +1544,27 @@ def _run_preparation_pipeline_impl(
             "feature_names": feature_names(),
         }
         write_json(write_dir / "schema.json", schema_info)
-        output_hashes = _verify_prepared_outputs(
+        _verify_prepared_outputs(
             write_dir, dataset_stats, len(unknown_rows), len(auto_abstention_rows)
         )
+
+        # Audit nội dung trước publish: snapshot chỉ được publish khi PASS.
+        from src.m3_matching.audit_snapshot import audit_prepared_snapshot
+
+        pre_audit = audit_prepared_snapshot(
+            write_dir, tables_dir, labels_dir=None,
+            verify_manifest=False,
+        )
+        pre_audit["staging_dir"] = str(write_dir)
+        pre_audit["prepared_dir"] = str(final_dir)
+        write_json(write_dir / "audit_report.json", pre_audit)
+        if pre_audit.get("status") != "PASS":
+            raise RuntimeError(
+                "Audit nội dung snapshot FAIL trước publish: "
+                f"{pre_audit.get('errors', [])[:5]}"
+            )
+
+        output_hashes = _output_hashes(write_dir)
         manifest = {
             "schema_version": 1,
             "snapshot": final_dir.name,
@@ -1339,6 +1574,7 @@ def _run_preparation_pipeline_impl(
             "provenance": code_provenance,
             "seed": seed,
             "k": k,
+            "run_id": run_id,
             "n_publications_total": n_publications_total,
             "input_sha256": source_hashes,
             "labels_sha256_before": labels_sha256_before,
@@ -1348,12 +1584,15 @@ def _run_preparation_pipeline_impl(
             "elements_status": elements_status,
             "elements_degraded": elements_degraded,
             "elements_required": require_elements,
+            "m2_manifest": m2_manifest,
             "membership": membership,
             "manual_empty_papers": sorted(manual_empty_ids),
             "manual_orphan_papers": manual_orphan_ids,
             "output_sha256": output_hashes,
             "report_sha256": output_hashes.get("dataset_report.json"),
             "schema_sha256": output_hashes.get("schema.json"),
+            "audit_sha256": output_hashes.get("audit_report.json"),
+            "audit_status": pre_audit.get("status"),
         }
         write_json(write_dir / "manifest.json", manifest)
         output_hashes["manifest.json"] = _sha256(write_dir / "manifest.json")
@@ -1362,6 +1601,17 @@ def _run_preparation_pipeline_impl(
         if labels_staging is not None:
             shutil.rmtree(labels_staging, ignore_errors=True)
         raise
+
+    if labels_staging is not None:
+        try:
+            _write_commit_journal(
+                labels_dir, final_dir, labels_staging, labels_sha256_after,
+                run_id=run_id,
+            )
+        except Exception:
+            shutil.rmtree(write_dir, ignore_errors=True)
+            shutil.rmtree(labels_staging, ignore_errors=True)
+            raise
 
     # Publish nguyên thư mục. Nếu staging khác filesystem (ví dụ local -> Drive),
     # copy sang thư mục tạm cạnh final, verify hash sau copy rồi mới rename.
@@ -1373,16 +1623,12 @@ def _run_preparation_pipeline_impl(
         if not _same_device(write_dir, final_dir.parent):
             publish_mode = "copy_verify_rename"
             copied_dir = final_dir.with_name(
-                f"{final_dir.name}.publish-{os.getpid()}"
+                f"{final_dir.name}.publish-{run_id}"
             )
             if copied_dir.exists():
                 shutil.rmtree(copied_dir)
             shutil.copytree(write_dir, copied_dir)
-            copied_hashes = {
-                item.name: _sha256(item)
-                for item in sorted(copied_dir.iterdir())
-                if item.is_file()
-            }
+            copied_hashes = _output_hashes(copied_dir)
             if copied_hashes != output_hashes:
                 raise RuntimeError(
                     "Hash sau copy khác staging; hủy publish để tránh snapshot hỏng."
@@ -1398,7 +1644,7 @@ def _run_preparation_pipeline_impl(
                         f"{final_dir}."
                     )
                 backup = final_dir.with_name(
-                    f"{final_dir.name}.bak-{time.strftime('%Y%m%dT%H%M%S')}"
+                    f"{final_dir.name}.bak-{run_id}"
                 )
                 os.replace(final_dir, backup)
                 LOG.info("Đã backup snapshot cũ -> %s", backup)
@@ -1412,31 +1658,56 @@ def _run_preparation_pipeline_impl(
         if copied_dir is not None:
             shutil.rmtree(copied_dir, ignore_errors=True)
         shutil.rmtree(write_dir, ignore_errors=True)
+        if labels_staging is not None:
+            shutil.rmtree(labels_staging, ignore_errors=True)
+            _commit_journal_path(labels_dir).unlink(missing_ok=True)
         raise
     if publish_mode == "copy_verify_rename":
         shutil.rmtree(write_dir, ignore_errors=True)
 
     # Readback sau publish: hash toàn bộ file trong final phải khớp manifest.
-    final_hashes = {
-        item.name: _sha256(item)
-        for item in sorted(final_dir.iterdir())
-        if item.is_file()
-    }
+    final_hashes = _output_hashes(final_dir)
     if final_hashes != output_hashes:
         corrupt = final_dir.with_name(
-            f"{final_dir.name}.corrupt-{time.strftime('%Y%m%dT%H%M%S')}"
+            f"{final_dir.name}.corrupt-{run_id}"
         )
         os.replace(final_dir, corrupt)
         if backup is not None and backup.exists():
             os.replace(backup, final_dir)
             LOG.warning("Readback lỗi; đã khôi phục snapshot cũ từ %s", backup)
+        if labels_staging is not None:
+            shutil.rmtree(labels_staging, ignore_errors=True)
+            _commit_journal_path(labels_dir).unlink(missing_ok=True)
         raise RuntimeError(
             "Hash sau publish không khớp manifest; đã cách ly snapshot lỗi "
             f"tại {corrupt}."
         )
+    labels_backup = None
     if labels_staging is not None:
-        _commit_auto_labels(labels_staging, labels_dir)
-        LOG.info("Đã commit auto labels -> %s", labels_dir)
+        try:
+            labels_backup = _commit_auto_labels(labels_staging, labels_dir)
+            if _label_hashes(labels_dir) != labels_sha256_after:
+                _restore_auto_labels(labels_backup, labels_dir)
+                raise RuntimeError(
+                    "Labels sau commit không khớp labels_sha256_after trong manifest."
+                )
+            LOG.info("Đã commit auto labels -> %s", labels_dir)
+        except Exception:
+            # Rollback snapshot vừa publish nếu commit labels thất bại.
+            _restore_auto_labels(labels_backup, labels_dir)
+            corrupt = final_dir.with_name(
+                f"{final_dir.name}.corrupt-{run_id}"
+            )
+            if final_dir.exists():
+                os.replace(final_dir, corrupt)
+            if backup is not None and backup.exists():
+                os.replace(backup, final_dir)
+            shutil.rmtree(labels_staging, ignore_errors=True)
+            _commit_journal_path(labels_dir).unlink(missing_ok=True)
+            raise
+        if labels_backup is not None and labels_backup.exists():
+            shutil.rmtree(labels_backup, ignore_errors=True)
+        _commit_journal_path(labels_dir).unlink(missing_ok=True)
     prepared_dataset_dir = final_dir
     report_path = final_dir / "dataset_report.json"
     manifest_path = final_dir / "manifest.json"
@@ -1478,15 +1749,19 @@ def _run_preparation_pipeline_impl(
             str(prepared_dataset_dir / "partition_map.json"),
             str(report_path),
             str(manifest_path),
+            str(prepared_dataset_dir / "audit_report.json"),
         ],
         "feature_names": feature_names(),
         "dataset_report": str(report_path),
         "manifest": str(manifest_path),
+        "audit_report": str(prepared_dataset_dir / "audit_report.json"),
         "publish_mode": publish_mode,
+        "run_id": run_id,
         "code_commit": code_provenance["commit"],
         "provenance": code_provenance,
         "output_sha256": output_hashes,
         "audit": report,
+        "pre_publish_audit": pre_audit,
     }
 
     return summary
@@ -1508,12 +1783,14 @@ def run_preparation_pipeline(
     allow_degraded_elements: bool = False,
     require_elements: bool = False,
     staging_dir: Path | None = None,
+    archive_sources: bool = True,
+    m2_manifest_path: Path | None = None,
 ) -> dict[str, Any]:
     """Entry point có lock theo final_dir để tránh 2 run ghi cùng snapshot."""
     final_dir = _resolve_final_dir(tables_dir, prepared_dataset_dir)
     with _snapshot_lock(final_dir):
         with _snapshot_lock(labels_dir):
-                return _run_preparation_pipeline_impl(
+            return _run_preparation_pipeline_impl(
                 tables_dir=tables_dir,
                 labels_dir=labels_dir,
                 k=k,
@@ -1529,6 +1806,8 @@ def run_preparation_pipeline(
                 allow_degraded_elements=allow_degraded_elements,
                 require_elements=require_elements,
                 staging_dir=staging_dir,
+                archive_sources=archive_sources,
+                m2_manifest_path=m2_manifest_path,
             )
 
 
@@ -1559,6 +1838,19 @@ def main() -> None:
         type=int,
         default=None,
         help="Tổng số publication được giao (manifest M1) dùng làm mẫu số quota auto 10%; bắt buộc trừ --demo",
+    )
+    parser.add_argument(
+        "--m2-manifest",
+        type=Path,
+        default=None,
+        help="Manifest M2 (JSON) để đối chiếu bibtex/references/elements hash",
+    )
+    parser.add_argument(
+        "--no-archive-sources",
+        action="store_false",
+        dest="archive_sources",
+        default=True,
+        help="Không copy bytes tables/labels vào snapshot (mặc định có copy)",
     )
     parser.add_argument(
         "--expected-ids-file",
@@ -1602,6 +1894,8 @@ def main() -> None:
         ),
         require_elements=args.require_elements,
         staging_dir=args.staging_dir,
+        archive_sources=args.archive_sources,
+        m2_manifest_path=args.m2_manifest,
     )
 
     print("\n>>> BÁO CÁO BÀN GIAO DỮ LIỆU:")

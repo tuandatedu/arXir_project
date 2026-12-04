@@ -25,6 +25,8 @@ import hashlib
 import os
 import json
 import logging
+import time
+import uuid
 from pathlib import Path
 
 LOG = logging.getLogger(__name__)
@@ -334,6 +336,81 @@ def create_weak_negative_variants(
     return report
 
 
+def _bundle_output(prepared_dir, final_out, runner, report_name: str):
+    """Chạy variant trong thư mục tạm; chỉ publish khi mọi split thành công."""
+    import shutil
+    final_out = Path(final_out)
+    if final_out.exists() and any(final_out.iterdir()):
+        raise FileExistsError(
+            f"Output folder is not empty; refusing to overwrite: {final_out}"
+        )
+    run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    work = final_out.with_name(final_out.name + f".tmp-{run_id}")
+    if work.exists():
+        shutil.rmtree(work)
+    try:
+        report = runner(prepared_dir, work)
+        report_path = work / report_name
+        if not report_path.is_file():
+            raise RuntimeError(
+                f"Variant runner không ghi {report_name} vào {work}."
+            )
+        payload_hashes = {
+            str(item.relative_to(work)): _sha256_file(item)
+            for item in sorted(work.rglob("*"))
+            if item.is_file() and item.name != report_name
+        }
+        report["output_sha256"] = payload_hashes
+        report_path.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        bundle_manifest = {
+            "report": report_name,
+            "files": {
+                str(item.relative_to(work)): _sha256_file(item)
+                for item in sorted(work.rglob("*"))
+                if item.is_file()
+            },
+        }
+        (work / "bundle_manifest.json").write_text(
+            json.dumps(bundle_manifest, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        if final_out.exists():
+            final_out.rmdir()
+        os.replace(work, final_out)
+        return report
+    except Exception:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def create_weak_negative_bundle(prepared_dir, output_dir, **kwargs):
+    return _bundle_output(
+        prepared_dir,
+        output_dir,
+        lambda p, o: create_weak_negative_variants(p, o, **kwargs),
+        "weak_negative_variants.json",
+    )
+
+
+def create_doi_ablation_bundle(prepared_dir, output_dir, **kwargs):
+    return _bundle_output(
+        prepared_dir,
+        output_dir,
+        lambda p, o: create_doi_ablation_variant(p, o, **kwargs),
+        "doi_ablation_report.json",
+    )
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s"
@@ -346,7 +423,7 @@ def main() -> None:
     parser.add_argument("--keep-fraction", type=float, default=0.5)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
-    create_weak_negative_variants(
+    create_weak_negative_bundle(
         args.prepared_dir,
         args.output_dir,
         keep_fraction=args.keep_fraction,
