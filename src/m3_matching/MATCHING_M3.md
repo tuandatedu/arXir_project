@@ -185,6 +185,7 @@ Với mỗi cặp (BibTeX entry, Reference), tính 14 features:
    - GT đã xác nhận nhưng **ngoài candidate pool**: sinh hàng toàn `0`, vẫn giữ `groundtruth_arxiv_id` thật để tính Candidate Coverage.
    - `no_match` (GT trống, reviewer xác nhận): sinh hàng toàn `0`.
    - `unknown` (GT trống, chưa xác định): **không** sinh pairs, để tránh negative labels sai.
+   - `auto_no_match` (heuristic): sinh hàng toàn `0` nhưng là **weak negative**, **không** phải `no_match` đã được con người xác nhận; tách riêng trong `auto_abstentions.parquet` để audit.
 
 **Output:** DataFrame Parquet với 14 + 6 cột = 20 cột:
 ```
@@ -255,7 +256,7 @@ Và nhãn manual tại `data/labels/`:
 
 ```powershell
 # Chạy notebook (mục Chạy pipeline) hoặc:
-python -m src.m3_matching.prepare_dataset --k 1 --seed 42
+python -m src.m3_matching.prepare_dataset --k 1 --seed 42 --n-publications-total <N>
 ```
 
 **Tham số:**
@@ -265,6 +266,10 @@ python -m src.m3_matching.prepare_dataset --k 1 --seed 42
 - `--demo`: Chế độ thử nghiệm dữ liệu mẫu nhỏ
 - `--elements-zip`: ZIP M2 chứa `elements.jsonl` (đọc trực tiếp, không giải nén)
 - `--elements-path`: đường dẫn `elements.jsonl` rời (mặc định `<tables-dir>/elements.jsonl`)
+- `--n-publications-total`: tổng publication được giao (manifest M1) làm mẫu số quota auto 10% (nếu bỏ trống sẽ fallback `len(bibs_by_paper)` kèm warning)
+- `--overwrite`: cho phép thay snapshot đã tồn tại (mặc định **từ chối**; khi bật sẽ backup bản cũ trước)
+
+> Pipeline ghi vào thư mục **staging** (`<out>.staging-<pid>`), kiểm tra số dòng/schema rồi mới publish. Nếu lỗi, snapshot cũ không bị đụng. `dataset_report.json` có `input_sha256` (bibtex/references/elements); summary có `output_sha256`.
 
 ### 3. Output Parquet sẵn sàng
 
@@ -439,7 +444,7 @@ data/hf_dataset/data/predictions/*.parquet
 ```powershell
 python -m pytest tests/test_m3_matching.py -v
 ```
-✅ 33/33 tests pass
+✅ 46/46 tests pass
 
 | Nhóm | Test | Nội dung kiểm tra |
 |------|------|-------------------|
@@ -493,6 +498,10 @@ assert prepare_reference_record(
     {"ref_arxiv_id": "arXiv:1706.03762v5", "ref_title": "Attention"}
 )["ref_arxiv_id_norm"] == "1706.03762"
 ```
+
+Các test mới (04/12): `test_validate_label_quota_rejects_zero_match_manual_paper`,
+`test_load_labels_skips_empty_manual_file`, `test_pipeline_refuses_overwrite_existing_snapshot`,
+`test_pipeline_records_source_hash_and_total`, `test_pipeline_cleans_staging_on_write_failure`.
 
 ### Demo pipeline
 ```powershell

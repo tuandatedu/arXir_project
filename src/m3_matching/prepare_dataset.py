@@ -21,7 +21,10 @@ import argparse
 import io
 import json
 import logging
+import os
+import shutil
 import sys
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -254,6 +257,85 @@ def _iter_elements_from_zip(zip_path: Path):
                     yield json.loads(line)
 
 
+def _sha256(path: Path) -> str:
+    """SHA-256 của một file (đọc theo chunk để không tốn RAM)."""
+    import hashlib
+
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _verify_prepared_outputs(
+    write_dir: Path,
+    dataset_stats: dict[str, Any],
+    n_unknown: int,
+    n_auto_abstentions: int,
+) -> dict[str, str]:
+    """Kiểm tra số dòng/schema các Parquet trong staging trước khi publish.
+
+    Raise RuntimeError nếu thiếu file, sai schema hoặc sai số dòng.
+    Trả về {tên file: sha256}.
+    """
+    import pyarrow.parquet as pq
+
+    write_dir = Path(write_dir)
+    required = [
+        "dataset_pairs.parquet",
+        "train_pairs.parquet",
+        "valid_pairs.parquet",
+        "test_pairs.parquet",
+        "unknown.parquet",
+        "auto_abstentions.parquet",
+        "dataset_report.json",
+    ]
+    for name in required:
+        if not (write_dir / name).is_file():
+            raise RuntimeError(f"Staging thiếu file bắt buộc: {write_dir / name}")
+
+    expected_cols = [
+        "arxiv_id", "partition", "citation_key",
+        "ref_arxiv_id", "groundtruth_arxiv_id", "label",
+    ] + feature_names()
+    pairs_file = pq.ParquetFile(write_dir / "dataset_pairs.parquet")
+    if list(pairs_file.schema_arrow.names) != expected_cols:
+        raise RuntimeError(
+            "Schema dataset_pairs.parquet sai: "
+            f"{pairs_file.schema_arrow.names} != {expected_cols}"
+        )
+    expected_total = sum(c["total"] for c in dataset_stats["counts"].values())
+    if pairs_file.metadata.num_rows != expected_total:
+        raise RuntimeError(
+            f"dataset_pairs.parquet có {pairs_file.metadata.num_rows} dòng, "
+            f"kỳ vọng {expected_total}."
+        )
+    for part in ("train", "valid", "test"):
+        part_file = pq.ParquetFile(write_dir / f"{part}_pairs.parquet")
+        if list(part_file.schema_arrow.names) != expected_cols:
+            raise RuntimeError(f"Schema {part}_pairs.parquet sai.")
+        expected = dataset_stats["counts"][part]["total"]
+        if part_file.metadata.num_rows != expected:
+            raise RuntimeError(
+                f"{part}_pairs.parquet có {part_file.metadata.num_rows} dòng, "
+                f"kỳ vọng {expected}."
+            )
+    for name, expected in (
+        ("unknown.parquet", n_unknown),
+        ("auto_abstentions.parquet", n_auto_abstentions),
+    ):
+        got = pq.ParquetFile(write_dir / name).metadata.num_rows
+        if got != expected:
+            raise RuntimeError(f"{name} có {got} dòng, kỳ vọng {expected}.")
+
+    return {
+        item.name: _sha256(item)
+        for item in sorted(write_dir.iterdir())
+        if item.is_file()
+    }
+
+
 def run_preparation_pipeline(
     tables_dir: Path,
     labels_dir: Path,
@@ -264,6 +346,8 @@ def run_preparation_pipeline(
     elements_path: Path | None = None,
     elements_zip: Path | None = None,
     prepared_dataset_dir: Path | None = None,
+    overwrite: bool = False,
+    n_publications_total: int | None = None,
 ) -> dict[str, Any]:
     """Quy trình chuẩn bị dữ liệu đầy đủ."""
     if demo:
@@ -401,11 +485,16 @@ def run_preparation_pipeline(
         pid: {str(row.get("citation_key") or "").strip() for row in bibs_by_paper[pid]}
         for pid in available_papers
     }
+    if n_publications_total is None:
+        n_publications_total = len(bibs_by_paper)
+        LOG.warning(
+            "Không truyền n_publications_total; dùng số paper có BibTeX (%d) "
+            "làm mẫu số quota. Nên truyền tổng publication được giao từ manifest M1.",
+            n_publications_total,
+        )
     validate_label_quota(
         labels,
-        # Mẫu số 10% theo đúng phạm vi: toàn bộ publication có BibTeX của range,
-        # không chỉ tập có candidate arXiv.
-        n_publications_total=len(bibs_by_paper),
+        n_publications_total=n_publications_total,
         k=k,
         bibtex_counts=bibtex_counts,
         bibtex_keys=bibtex_keys,
@@ -428,18 +517,29 @@ def run_preparation_pipeline(
     
     # Default to the legacy folder; review runs can select a new snapshot path.
     my_m3_dir = tables_dir.parent
-    prepared_dataset_dir = Path(prepared_dataset_dir) if prepared_dataset_dir else my_m3_dir / "prepared_dataset"
-    # Ghi đè snapshot cũ (giống code thường); các file output sẽ được thay thế.
-    prepared_dataset_dir.mkdir(parents=True, exist_ok=True)
+    final_dir = Path(prepared_dataset_dir) if prepared_dataset_dir else my_m3_dir / "prepared_dataset"
+    if final_dir.exists() and any(final_dir.iterdir()) and not overwrite:
+        raise FileExistsError(
+            f"Output folder is not empty; refusing to overwrite: {final_dir}. "
+            "Dùng overwrite=True/--overwrite nếu thực sự muốn tạo snapshot mới."
+        )
+    write_dir = final_dir.with_name(f"{final_dir.name}.staging-{os.getpid()}")
+    if write_dir.exists():
+        shutil.rmtree(write_dir)
+    write_dir.mkdir(parents=True, exist_ok=True)
     
-    dataset_stats = generate_training_dataset(
-        labels=labels,
-        partition_map=partition_map,
-        bibtex_records=all_bib,
-        reference_records=all_refs,
-        output_dir=prepared_dataset_dir,
-        element_records=element_records,
-    )
+    try:
+        dataset_stats = generate_training_dataset(
+            labels=labels,
+            partition_map=partition_map,
+            bibtex_records=all_bib,
+            reference_records=all_refs,
+            output_dir=write_dir,
+            element_records=element_records,
+        )
+    except Exception:
+        shutil.rmtree(write_dir, ignore_errors=True)
+        raise
 
     # 6b. Xuất RIÊNG các entry "unknown" (chưa xác định reference) cho phương
     #     pháp khác dùng sau. KHÔNG trộn vào train/valid/test_pairs.parquet.
@@ -465,12 +565,12 @@ def run_preparation_pipeline(
                 })
     import pandas as pd
     pd.DataFrame(unknown_rows, columns=unknown_columns).to_parquet(
-        prepared_dataset_dir / "unknown.parquet", index=False
+        write_dir / "unknown.parquet", index=False
     )
     LOG.info(
         "Đã xuất riêng %d entry unknown -> %s",
         len(unknown_rows),
-        prepared_dataset_dir / "unknown.parquet",
+        write_dir / "unknown.parquet",
     )
 
     # 6c. Xuất RIÊNG auto abstentions (heuristic auto_no_match) để phân tích.
@@ -495,12 +595,12 @@ def run_preparation_pipeline(
     pd.DataFrame(
         auto_abstention_rows, columns=auto_abstention_columns
     ).to_parquet(
-        prepared_dataset_dir / "auto_abstentions.parquet", index=False
+        write_dir / "auto_abstentions.parquet", index=False
     )
     LOG.info(
         "Đã xuất riêng %d auto abstentions -> %s",
         len(auto_abstention_rows),
-        prepared_dataset_dir / "auto_abstentions.parquet",
+        write_dir / "auto_abstentions.parquet",
     )
 
     # Auditable query and candidate-coverage counts for this snapshot.
@@ -564,6 +664,15 @@ def run_preparation_pipeline(
         ),
     }
 
+    source_hashes = {
+        "bibtex.json": _sha256(bib_path),
+        "references.json": _sha256(ref_path),
+    }
+    if elements_zip is not None and Path(elements_zip).exists():
+        source_hashes["elements_zip"] = _sha256(elements_zip)
+    elif elements_path is not None and Path(elements_path).exists():
+        source_hashes["elements"] = _sha256(elements_path)
+
     report = {
         "publications_with_labels": len(labels),
         "queries_total": query_totals["total"],
@@ -588,9 +697,29 @@ def run_preparation_pipeline(
         "queries_omitted_from_pairs": query_totals["queries_without_pairs"] + orphan_query_count,
         "unknown_label_entries": len(unknown_rows),
         "auto_abstention_entries": len(auto_abstention_rows),
+        "n_publications_total": n_publications_total,
+        "input_sha256": source_hashes,
     }
-    report_path = prepared_dataset_dir / "dataset_report.json"
+    report_path = write_dir / "dataset_report.json"
     write_json(report_path, report)
+
+    # Kiểm tra staging (số dòng/schema) rồi mới publish ra output chính thức.
+    output_hashes = _verify_prepared_outputs(
+        write_dir, dataset_stats, len(unknown_rows), len(auto_abstention_rows)
+    )
+    if final_dir.exists() and overwrite:
+        backup = final_dir.with_name(
+            f"{final_dir.name}.bak-{time.strftime('%Y%m%dT%H%M%S')}"
+        )
+        os.replace(final_dir, backup)
+        LOG.info("Đã backup snapshot cũ -> %s", backup)
+    final_dir.mkdir(parents=True, exist_ok=True)
+    for item in sorted(write_dir.iterdir()):
+        os.replace(item, final_dir / item.name)
+    write_dir.rmdir()
+    prepared_dataset_dir = final_dir
+    report_path = final_dir / "dataset_report.json"
+    LOG.info("Đã publish snapshot -> %s", final_dir)
 
     summary: dict[str, Any] = {
         "k_members": k,
@@ -628,6 +757,7 @@ def run_preparation_pipeline(
         ],
         "feature_names": feature_names(),
         "dataset_report": str(report_path),
+        "output_sha256": output_hashes,
         "audit": report,
     }
 
@@ -651,6 +781,17 @@ def main() -> None:
         default=None,
         help="Thư mục output riêng cho snapshot dataset; phải rỗng hoặc chưa tồn tại",
     )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Cho phép thay thế snapshot output đã tồn tại (backup bản cũ trước khi ghi)",
+    )
+    parser.add_argument(
+        "--n-publications-total",
+        type=int,
+        default=None,
+        help="Tổng số publication được giao (manifest M1) dùng làm mẫu số quota auto 10%",
+    )
     args = parser.parse_args()
 
     print("=================================================================")
@@ -667,6 +808,8 @@ def main() -> None:
         elements_path=args.elements_path,
         elements_zip=args.elements_zip,
         prepared_dataset_dir=args.prepared_dataset_dir,
+        overwrite=args.overwrite,
+        n_publications_total=args.n_publications_total,
     )
 
     print("\n>>> BÁO CÁO BÀN GIAO DỮ LIỆU:")

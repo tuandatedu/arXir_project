@@ -751,3 +751,101 @@ def test_build_paper_pairs_normalizes_gt_version_suffix():
     assert len(pairs) == 1
     assert pairs[0]["groundtruth_arxiv_id"] == "2301.12345"
     assert pairs[0]["label"] == 1
+
+
+def test_validate_label_quota_rejects_zero_match_manual_paper():
+    labels = {}
+    for i in range(1, 6):
+        labels[f"manual_p{i}"] = [
+            {
+                "citation_key": f"k{j}",
+                "groundtruth_arxiv_id": None,
+                "label_status": "no_match",
+                "source": "manual",
+            }
+            for j in range(20)
+        ]
+    for i in range(1, 3):
+        labels[f"auto_p{i}"] = [
+            {
+                "citation_key": f"ak{j}",
+                "groundtruth_arxiv_id": f"aref{j}",
+                "label_status": "match",
+                "source": "auto",
+            }
+            for j in range(10)
+        ]
+    with pytest.raises(ValueError, match="0 cặp match"):
+        validate_label_quota(labels, n_publications_total=20, k=1)
+
+
+def test_load_labels_skips_empty_manual_file(tmp_path):
+    manual = tmp_path / "manual"
+    manual.mkdir()
+    write_json(manual / "empty.json", [])
+    write_json(manual / "ok.json", [
+        {
+            "citation_key": "k1",
+            "groundtruth_arxiv_id": "ref.1",
+            "label_status": "match",
+            "source": "manual",
+        }
+    ])
+
+    labels = load_labels(tmp_path)
+    assert "empty" not in labels
+    assert "ok" in labels
+
+
+def test_pipeline_refuses_overwrite_existing_snapshot(tmp_path):
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir,
+    )
+    with pytest.raises(FileExistsError, match="refusing to overwrite"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=out_dir,
+        )
+
+
+def test_pipeline_records_source_hash_and_total(tmp_path):
+    import hashlib
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+    run_preparation_pipeline(
+        tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+        prepared_dataset_dir=out_dir, n_publications_total=7,
+    )
+
+    report = read_json(out_dir / "dataset_report.json")
+    assert report["n_publications_total"] == 7
+    assert report["input_sha256"]["bibtex.json"] == hashlib.sha256(
+        (tables / "bibtex.json").read_bytes()
+    ).hexdigest()
+    assert report["input_sha256"]["references.json"] == hashlib.sha256(
+        (tables / "references.json").read_bytes()
+    ).hexdigest()
+
+
+def test_pipeline_cleans_staging_on_write_failure(tmp_path, monkeypatch):
+    import src.m3_matching.prepare_dataset as prepare_module
+
+    tables, labels_dir = _write_pipeline_fixture(tmp_path)
+    out_dir = tmp_path / "prepared"
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("simulated write failure")
+
+    monkeypatch.setattr(prepare_module, "generate_training_dataset", boom)
+    with pytest.raises(RuntimeError, match="simulated write failure"):
+        run_preparation_pipeline(
+            tables_dir=tables, labels_dir=labels_dir, k=1, seed=42,
+            prepared_dataset_dir=out_dir,
+        )
+
+    assert not out_dir.exists()
+    assert not list(tmp_path.glob("prepared.staging-*"))

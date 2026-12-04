@@ -52,8 +52,12 @@ và `dataset_report.json`. Pairs được sinh & ghi **theo từng publication**
 python -m src.m3_matching.manual_tool --find-candidates
 python -m src.m3_matching.manual_tool --export-template <arxiv_id>
 python -m src.m3_matching.manual_tool --import-csv data/labels/manual/<arxiv_id>.csv
-python -m src.m3_matching.prepare_dataset --k 1 --max-auto 450
+python -m src.m3_matching.prepare_dataset --k 1 --max-auto 450 --n-publications-total <N>
 ```
+
+> Mặc định pipeline **không ghi đè** snapshot đã tồn tại; dùng `--overwrite` để backup bản cũ rồi thay.
+> Output ghi qua **staging** (`<out>.staging-<pid>`), kiểm tra số dòng/schema rồi mới publish;
+> `dataset_report.json` có `input_sha256`, summary có `output_sha256`.
 
 Use three `review_status` values: `match`, `no_match`, and `unknown`. Set `match` when the true candidate is in the pool. Set `no_match` when none of the candidates is correct; keep the true ID in `groundtruth_arxiv_id` if it is known but outside the pool, otherwise leave GT blank. Use `unknown` when unresolved. Suggested IDs are never copied automatically. `unknown` is not evidence of a negative match and must not be converted to `no_match`.
 

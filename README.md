@@ -101,13 +101,15 @@ Các đường dẫn Windows trong manifest là lịch sử của máy chạy; t
 
 Notebook [`notebooks/m3/M3_matching.ipynb`](notebooks/m3/M3_matching.ipynb) sinh các biểu đồ
 phân tích vào `prepared_dataset/`: `label_balance.png`, `manual_match_per_paper.png`,
-`auto_rule_counts.png`, `poster_feature_distribution.png`, `feature_correlation.png`,
+`auto_rule_counts.png`, `poster_feature_distribution.png` (14 feature), `feature_correlation.png`,
 `missing_metadata.png`, `global5_label_balance.png`. Quota manual tính theo **cặp match**
 (≥5 paper, mỗi paper ≥20; `no_match`/`unknown` không tính). `unknown.parquet` tách riêng entry
 chưa xác định reference (không vào train/valid/test); `auto_abstentions.parquet` tách các entry
 `auto_no_match` (heuristic abstention) để audit; `dataset_report.json` giữ số liệu kiểm toán.
 `generate_training_dataset` ghi pairs **theo từng publication** (streaming Parquet) và stream
-`elements.jsonl` từ ZIP, nên RAM thấp khi mở rộng candidate pool.
+`elements.jsonl` từ ZIP, nên RAM thấp khi mở rộng candidate pool. Pipeline ghi qua **staging**,
+kiểm tra số dòng/schema rồi mới publish; mặc định **không ghi đè** snapshot cũ (`--overwrite` để thay).
+`dataset_report.json` ghi `input_sha256` của bibtex/references/elements.
 Chi tiết: [hướng dẫn matching](src/m3_matching/MATCHING_M3.md).
 
 ## Chạy thực tế theo thứ tự

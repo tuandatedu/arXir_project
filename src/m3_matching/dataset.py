@@ -91,6 +91,9 @@ def build_paper_pairs(
     - Cặp đúng (positive): ref_arxiv_id == groundtruth_arxiv_id -> label = 1
     - Cặp sai (negative): ref_arxiv_id != groundtruth_arxiv_id -> label = 0
     - GT-null ``no_match`` (manual) hoặc ``auto_no_match`` (heuristic) sinh hàng toàn 0.
+      ``auto_no_match`` là **weak negative** do heuristic quyết định, KHÔNG phải
+      ``no_match`` đã được con người xác nhận; file ``auto_abstentions.parquet``
+      giữ riêng các trường hợp này để audit.
     - GT-null ``unknown`` (chưa xác định được GT) không sinh pairs.
     - GT ngoài candidate pool sinh hàng toàn 0 và giữ nguyên GT để theo dõi coverage.
     - ``citation_context`` (tùy chọn) cung cấp ``cite_count`` cho từng citation_key.
