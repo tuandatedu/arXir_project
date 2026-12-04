@@ -161,7 +161,9 @@ Tên JSON thân thiện là alias nguyên byte, không phải kết quả tính 
 | [handoff_audit.json](../../submission/m3_ml/handoff_audit.json) | PASS của run gốc; không thay thế bằng report mới. |
 | [artifact_index.json](../../submission/m3_ml/artifact_index.json) | Mapping file/hash và paths gốc; Parquet/joblib bàn giao riêng. |
 
-| Phương pháp | Validation MRR@5 | Test MRR@5 |
+Các điểm dưới đây thuộc run V2 đã khóa và giữ nguyên theo quy ước lịch sử.
+
+| Phương pháp | Validation MRR@5 lịch sử | Test MRR@5 lịch sử |
 | --- | ---: | ---: |
 | B1 | 0.582661 | 0.833333 |
 | B2 | 0.585685 | 0.833333 |
@@ -170,9 +172,18 @@ Tên JSON thân thiện là alias nguyên byte, không phải kết quả tính 
 
 Validation có 248 queries: 146 Positive, 102 GT-null. Test có 54 queries: 45
 Positive, 9 GT-null. LR13 nhỉnh hơn B2 khoảng 0.003024 trên Validation; không có
-bằng chứng LR13 vượt baseline trên Test. MRR@5 là trung bình `1/rank` nếu GT
-trong Top 5, bằng 0 nếu ngoài Top 5/pool hoặc null, trên toàn bộ labeled queries.
-Positive-only MRR không thay strict MRR; không diễn giải như accuracy.
+bằng chứng LR13 vượt baseline trên Test theo báo cáo V2 đã khóa.
+
+Run mới xuất duy nhất `mrr_at_5` cho từng phương pháp. Mẫu số là
+`matching_queries`, gồm các query có đúng một cặp dương trong candidate pool.
+Match ngoài Top-5 nhận RR bằng 0. Query không có match hợp lệ bị loại và mẫu
+số rỗng cho `null`. Với V3, macro phụ chỉ lấy publication có ít nhất một
+matching query. [QA Milestone 3, STT 4](https://docs.google.com/spreadsheets/d/11UDWf52DitCDrV386WkYK0ZySqTGQSCRnEwQ37u9uyQ/edit?gid=1061532440&range=A5:C5)
+
+Các bộ đếm trong `evaluation_scope` của báo cáo chuẩn bị dữ liệu phục vụ
+audit độ phủ. ML xác định `matching_queries` trực tiếp từ nhãn cặp và GT.
+Audit V3 gọi `src.m3_matching.ml_v3.verify_metrics` để đối chiếu JSON của
+run mới với các CSV query đã lưu. Verifier không đọc Parquet hay nạp model.
 
 LR13 xuất 795.725 rows Top-5. Schema 9 cột: `arxiv_id,partition,citation_key,
 groundtruth_arxiv_id,cand_1,cand_2,cand_3,cand_4,cand_5`; GT/candidates nullable,
@@ -185,7 +196,7 @@ Một known GT ngoài pool giữ nguyên, không gán lại nhãn.
 - Nguồn nhãn của 120 Train publications còn cần đối chiếu. Automatic GT có
   thể phụ thuộc metadata; bỏ DOI feature không loại hết label bias.
 - Snapshot có 1 manual + 1 auto ở mỗi holdout; nhóm cần đối chiếu quota theo `k`.
-- GT-null RR=0, model chưa có abstention. Không bổ sung arXiv ID từ title/DOI.
+- Mô hình xếp hạng ứng viên và chưa có cơ chế abstention. GT-null được báo riêng.
 - [Hugging Face checklist](../huggingface/README.md): chỉ predictions là bảng
   ML cần tích hợp; chưa tuyên bố đã publish đủ sáu configs.
 

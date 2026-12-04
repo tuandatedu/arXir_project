@@ -57,10 +57,10 @@ def test_positive_and_null_query_mrr_and_stable_ties():
     metrics, queries, tops, disagreement = evaluate_models(pd.DataFrame(data), models())
     for m in ("B1", "B2", "LR13", "LGBM13"):
         assert metrics[m]["queries"] == 2
-        assert metrics[m]["positive_queries"] == 1
+        assert metrics[m]["matching_queries"] == 1
         assert metrics[m]["gt_null_queries"] == 1
-        assert metrics[m]["mrr_at_5_all"] == pytest.approx(0.5)
-        assert metrics[m]["mrr_at_5_positive_only"] == pytest.approx(1.0)
+        assert metrics[m]["mrr_at_5"] == pytest.approx(1.0)
+        assert queries[1][f"{m}_rr_at_5"] is None
         assert [x["ref_arxiv_id"] for x in tops if x["method"] == m and x["citation_key"] == "q2"] == ["z", "a"]
     assert disagreement == 0
     assert len(queries) == 2
@@ -74,7 +74,8 @@ def test_known_gt_absent_is_not_null():
     assert metrics["LR13"]["known_gt_outside_pool"] == 1
     assert metrics["LR13"]["gt_null_queries"] == 0
     assert queries[0]["groundtruth_arxiv_id"] == "elsewhere"
-    assert metrics["LR13"]["mrr_at_5_all"] == 0.0
+    assert metrics["LR13"]["mrr_at_5"] is None
+    assert queries[0]["LR13_rr_at_5"] is None
 
 
 def test_inconsistent_pair_labels_are_rejected():

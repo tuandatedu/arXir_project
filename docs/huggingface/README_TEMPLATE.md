@@ -65,15 +65,15 @@ thay partition thí nghiệm. Ghi hash/shard manifest của bản upload thực 
 Labeling/14 features do chủ dữ liệu M3 mô tả, kèm link tài liệu và provenance.
 Models dùng 13 features, loại `doi_match`; primary LR13 chốt trước Test,
 LightGBM13/B1/B2 là đối chứng. Split theo publication, giữ holdouts từ thí nghiệm lịch sử.
-Test LR13 strict MRR@5 = 0.833333 trên 54 query theo artifact đã khóa.
-Không suy Test metric model khác hoặc đổi nhãn để đạt số trên.
+Điền Test LR13 `mrr_at_5` và số `matching_queries` từ báo cáo đã xác minh của
+run đang xuất bản. Mẫu số chỉ gồm query có một match trong candidate pool.
 
 ## Giới hạn
 
 - 120 Train publications chưa xác minh nguồn nhãn so với map cũ.
 - Test publications đã từng được xem trong thí nghiệm lịch sử; không phải blind Test hoàn toàn mới.
-- Automatic GT có thể dựa DOI/title/author/year; GT null có RR = 0,
-  không có abstention; work đúng có thể ngoài arXiv pool.
+- Automatic GT có thể dựa DOI/title/author/year. Mô hình xếp hạng ứng viên
+  và công trình đúng có thể nằm ngoài candidate pool.
 - Cần xác nhận quota theo số thành viên `k` và schema/row counts của cả 6 bảng.
 
 ## Kiểm tra và cách tải

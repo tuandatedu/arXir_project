@@ -118,17 +118,16 @@ Chỉ paper nằm trong 3 tập này mới có hàng ở bảng `predictions`. P
 
 ---
 
-## Metric MRR@5 (test, 2 papers ở trên)
+## Metric MRR@5 cho Validation và Test
 
 \[
 \mathrm{MRR@5} = \frac{1}{|Q|} \sum_i \frac{1}{\mathrm{rank}_i}
 \]
 
-- `rank_i` = vị trí GT trong top-5 (`cand_1` = hạng 1)
-- GT không nằm top-5 → điểm entry đó = **0**
-- `MRR@5 (evaluated)`: \(|Q|\) = query có GT đã xác nhận **và nằm trong candidate pool**
-- `MRR@5 (strict)`: \(|Q|\) = query đã có nhãn kết luận trên test; manual `no_match`, automatic `auto_no_match`, và GT ngoài pool tính 0, còn manual `unknown` bị loại khỏi mẫu số và báo riêng
-- Luôn báo kèm `n_evaluated`, `n_labeled`, `candidate_coverage`; không báo MRR như thể đã đánh giá toàn bộ query nếu `unknown` bị loại khỏi pairs
+- \(|Q|\) là số query `(arxiv_id, citation_key)` có đúng một cặp dương và GT trong candidate pool.
+- Match hạng 1–5 nhận RR bằng `1/rank`. Match từ hạng 6 nhận RR bằng 0.
+- `no_match`, `auto_no_match`, `unknown` và GT ngoài pool bị loại khỏi mẫu số. Nếu \(|Q| = 0\), MRR@5 là `null`.
+- Báo riêng `matching_queries`, GT-null và GT ngoài pool. Macro bổ sung chỉ lấy các publication có ít nhất một matching query.
 
 Được phép post-process (lọc trùng candidate, boost DOI exact, …).
 
@@ -314,13 +313,13 @@ Trainer dùng `numpy.memmap`, mảng trên đĩa, cùng xử lý từng batch đ
 cầu nạp toàn bộ Train vào RAM. Scaler học theo batch; bước fit của thư viện
 vẫn có thể cấp phát bộ nhớ nội bộ, không bảo đảm mọi bước hoàn toàn ngoài RAM.
 
-### Kết quả thực nghiệm và MRR@5
+### Kết quả V2 lưu trữ
 
 Các giá trị sau được đọc từ [model lock/Validation](../../submission/m3_ml/model_lock.json)
-và mục `by_method` của [Test JSON](../../submission/m3_ml/test_metrics.json),
-không tính lại Test và không lấy từ các thí nghiệm lịch sử:
+và mục `by_method` của [Test JSON](../../submission/m3_ml/test_metrics.json).
+Đây là số liệu của run V2 đã khóa theo quy ước lịch sử, trước quy tắc STT 4.
 
-| Phương pháp | Validation MRR@5 | Test MRR@5 |
+| Phương pháp | Validation MRR@5 lịch sử | Test MRR@5 lịch sử |
 | --- | ---: | ---: |
 | B1 | 0.582661 | 0.833333 |
 | B2 | 0.585685 | 0.833333 |
@@ -333,13 +332,10 @@ baseline trên Test**. Test metrics của từng phương pháp đều có trong
 không suy từ kết quả LR13. Cùng MRR không đồng nghĩa mọi danh sách candidates
 hoặc thứ hạng đều giống nhau.
 
-Validation có **146 Positive queries và 102 GT-null queries**; Test có **45
-Positive queries và 9 GT-null queries**. Với mỗi query, reciprocal rank (RR)
-là `1/rank` nếu GT xuất hiện ở vị trí 1–5, bằng 0 nếu GT ngoài Top-5, ngoài
-candidate pool hoặc là `null`. MRR@5 là trung bình RR trên **toàn bộ queries
-đã gán nhãn**, gồm GT-null. Do đó GT-null làm giảm MRR ngay cả khi mọi Positive
-đều được xếp Top 1; ví dụ Test có `45/54 = 0.833333` và Positive-only MRR = 1
-cho cả bốn phương pháp. Đây không phải accuracy hay khả năng từ chối ghép cặp.
+Validation có **146 Positive queries và 102 GT-null queries**. Test có
+**45 Positive queries và 9 GT-null queries**. Điểm lưu trữ dùng mẫu số 54
+cho Test. Báo cáo run mới dùng `mrr_at_5` trên matching queries theo quy tắc
+ở mục trên.
 
 ### Chạy và tái lập
 
@@ -378,8 +374,8 @@ manifest có sẵn trong Git. Không dùng `src.m3_matching.run_m3` cho workflow
 
 - Automatic Ground Truth có thể phụ thuộc DOI/title/author/year. Loại
   `doi_match` khỏi features không chứng minh đã hết thiên lệch nhãn.
-- GT-null nhận RR = 0; hệ thống vẫn xếp hạng ứng viên, chưa có cơ chế
-  abstention (từ chối ghép khi không có match). Work đúng có thể ngoài pool.
+- Hệ thống xếp hạng ứng viên và chưa có cơ chế abstention. Công trình đúng
+  có thể nằm ngoài candidate pool.
 - Test publications từng được đánh giá trong V1, nên không phải blind
   holdout hoàn toàn mới; không dùng Test để chọn lại model/features/weights.
 - Nguồn nhãn của **120 Train publications** còn cần xác minh với data owner.

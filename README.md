@@ -125,9 +125,15 @@ từng Python module.
 Hugging Face tổng thể vẫn có stub. Hướng dẫn cũ trong tài liệu thành viên không
 thay cho runner M3 Machine Learning & Evaluation này.
 
-## Kết quả chính thức đã khóa và giới hạn
+## MRR@5 chính thức và kết quả V2 lưu trữ
 
-Đọc từ [bằng chứng chính thức](submission/m3_ml/), không train/tính lại Test khi viết README:
+MRR@5 của run mới lấy trung bình trên các query `(arxiv_id, citation_key)`
+có đúng một cặp dương và GT trong candidate pool. Match hạng 1–5 nhận
+`1/rank`, match hạng 6 trở đi nhận 0. Query không có match hợp lệ được loại
+khỏi mẫu số. Nếu không có match nào thì kết quả là `null`. [QA Milestone 3, STT 4](https://docs.google.com/spreadsheets/d/11UDWf52DitCDrV386WkYK0ZySqTGQSCRnEwQ37u9uyQ/edit?gid=1061532440&range=A5:C5)
+
+Số liệu dưới đây giữ nguyên theo quy ước cũ của [run V2 đã khóa](submission/m3_ml/).
+Chúng là bằng chứng lịch sử và chưa được tính lại theo STT 4.
 
 | Hạng mục | Kết quả |
 | --- | --- |
@@ -142,8 +148,7 @@ LR13 đạt MRR@5 cao nhất trên Validation (**0.588710**). Theo
 và LightGBM13 đều đạt **0.833333** trên Test; vì vậy chưa có bằng chứng LR13
 vượt baseline trên Test.
 
-LR13 được chọn trước Test. GT null có RR=0 theo metric đang dùng; đây không
-phải accuracy hoặc mô hình abstention. Nhãn tự động có thể dựa vào DOI/title/
+LR13 được chọn trước Test. Nhãn tự động có thể dựa vào DOI/title/
 author/year; bỏ feature `doi_match` không tự loại hết bias của nhãn.
 
 **Giới hạn bắt buộc công khai:** 120 Train publications chưa xác minh provenance

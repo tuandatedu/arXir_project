@@ -11,12 +11,13 @@ Neither command retrains or edits inputs; model choice LR13 is frozen before Tes
 This script NEVER selects a model from Test performance.
 """
 from __future__ import annotations
-import argparse,collections,csv,hashlib,heapq,json,math
+import argparse,collections,csv,hashlib,heapq,json
 from pathlib import Path
 if not __package__:  # also supports direct script invocation from any working directory
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from src.m3_matching.ml.train_validate import FEATURES, META, evaluate_models, sha, require
+from src.m3_matching.mrr_metrics import TOP5_COLUMNS, format_mrr, query_columns, summarize_holdouts
 
 SCHEMA_COLS=['arxiv_id','partition','citation_key','groundtruth_arxiv_id','cand_1','cand_2','cand_3','cand_4','cand_5']
 PARTS=('train','valid','test')
@@ -54,26 +55,22 @@ def test_eval(a,dp,ml,sm,models):
  df=pd.read_parquet(a.prepared_dir/'test_pairs.parquet',columns=META+FEATURES)
  metrics,rows,top5,disagree=evaluate_models(df,models)
  src={r['arxiv_id']:r for r in csv.DictReader(a.split.open(encoding='utf-8-sig',newline=''))}
- groups={}
- for origin in ['manual','auto']:
-  ids=[x for x in sm['global_holdouts']['test'] if src[x]['label_source']==origin]
-  require(len(ids)==1,'Test must have one manual and one auto')
-  pid=ids[0]
-  arr=[r for r in rows if r['arxiv_id']==pid]
-  require(len(arr)==int(src[pid]['labeled_queries']),f'Test {pid} query count differs from frozen labels')
-  groups[origin]={'publication':pid,'queries':len(arr),'positive':sum(x['positive']==1 for x in arr),
-                  'gt_null':sum(x['groundtruth_arxiv_id'] is None for x in arr),
-                  'known_gt_outside_pool':sum(x['known_gt_outside_pool'] for x in arr),
-                  'MRR@5':{m:math.fsum(x[m+'_rr_at_5'] for x in arr)/len(arr) for m in metrics}}
+ groups,macro=summarize_holdouts(rows,metrics,sm['global_holdouts']['test'],src,1)
+ for group in groups.values():
+  group['publication']=group['publications'][0]['publication']
  a.out_dir.mkdir(parents=True,exist_ok=False)
  report={'status':'PASS','protocol':ml['protocol'],'primary':'LR13',
          'test_sha256':dp['partition']['test']['sha256'],'per_source_publication':groups,
+         'test_publication_macro_mrr_at_5':macro,
          'by_method':metrics,'top1_disagreement_queries':disagree,'test_decision_tuning':False}
  (a.out_dir/'global5_test_metrics.json').write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
- for name,data in [('global5_test_query_metrics.csv',rows),('global5_test_top5.csv',top5)]:
+ for name,data,columns in [('global5_test_query_metrics.csv',rows,query_columns(metrics)),
+                           ('global5_test_top5.csv',top5,TOP5_COLUMNS)]:
   with (a.out_dir/name).open('x',encoding='utf-8',newline='') as f:
-   w=csv.DictWriter(f,fieldnames=list(data[0]));w.writeheader();w.writerows(data)
- for origin,v in groups.items(): print(f'[TEST] {origin}: {v["publication"]} queries={v["queries"]} MRR(LR13)={v["MRR@5"]["LR13"]:.6f}',flush=True)
+   w=csv.DictWriter(f,fieldnames=columns);w.writeheader();w.writerows(data)
+ print(f'[TEST] overall: matches={metrics["LR13"]["matching_queries"]} MRR@5(LR13)={format_mrr(metrics["LR13"]["mrr_at_5"])}',flush=True)
+ for origin,v in groups.items():
+  print(f'[TEST] {origin}: {v["publication_count"]} pubs queries={v["queries"]}; matches={v["matching_queries"]}; MRR@5(LR13)={format_mrr(v["mrr_at_5"]["LR13"])}',flush=True)
  print('[SUCCESS] Global 5-Range TEST evaluated with FROZEN LR13 primary; no refit, no tuning',flush=True)
 
 def export_predictions(a,dp,ml,sm,models):
