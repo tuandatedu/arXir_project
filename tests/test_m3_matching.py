@@ -1314,15 +1314,89 @@ def test_recover_labels_journal_commits_when_snapshot_exists(tmp_path):
     }], staging)
     snapshot = tmp_path / "prepared"
     snapshot.mkdir()
-    (snapshot / "manifest.json").write_text("{}", encoding="utf-8")
+    run_id = "run-commit"
     expected = prepare_module._combined_label_hashes(labels_dir, staging)
-    prepare_module._write_commit_journal(labels_dir, snapshot, staging, expected)
+    prepare_module._write_commit_journal(
+        labels_dir, snapshot, staging, expected, run_id=run_id
+    )
+    write_json(snapshot / "manifest.json", {
+        "run_id": run_id,
+        "completion": True,
+        "labels_sha256_after": expected,
+    })
 
     prepare_module._recover_labels_journal(labels_dir)
 
     assert prepare_module._label_hashes(labels_dir) == expected
     assert not staging.exists()
     assert not prepare_module._commit_journal_path(labels_dir).exists()
+
+
+def test_recover_labels_journal_rejects_other_snapshot_run(tmp_path):
+    import src.m3_matching.prepare_dataset as prepare_module
+
+    labels_dir = tmp_path / "labels"
+    save_labels("man.001", [{
+        "citation_key": "k1", "groundtruth_arxiv_id": "ref.1",
+        "label_status": "match", "source": "manual",
+    }], labels_dir)
+    save_labels("auto.001", [{
+        "citation_key": "k1", "groundtruth_arxiv_id": "ref.1",
+        "label_status": "match", "source": "auto",
+    }], labels_dir)
+    before = prepare_module._label_hashes(labels_dir)
+
+    staging = tmp_path / "labels.staging-new"
+    save_labels("auto.001", [{
+        "citation_key": "k1", "groundtruth_arxiv_id": "ref.2",
+        "label_status": "match", "source": "auto",
+    }], staging)
+    expected = prepare_module._combined_label_hashes(labels_dir, staging)
+
+    snapshot = tmp_path / "prepared"
+    snapshot.mkdir()
+    write_json(snapshot / "manifest.json", {
+        "run_id": "run-old",
+        "completion": True,
+        "labels_sha256_after": before,
+    })
+    prepare_module._write_commit_journal(
+        labels_dir, snapshot, staging, expected, run_id="run-new"
+    )
+
+    prepare_module._recover_labels_journal(labels_dir)
+
+    assert prepare_module._label_hashes(labels_dir) == before
+    assert not staging.exists()
+    assert not prepare_module._commit_journal_path(labels_dir).exists()
+
+
+def test_restore_auto_labels_removes_first_commit(tmp_path):
+    import src.m3_matching.prepare_dataset as prepare_module
+
+    labels_dir = tmp_path / "labels"
+    save_labels("man.001", [{
+        "citation_key": "k1", "groundtruth_arxiv_id": "ref.1",
+        "label_status": "match", "source": "manual",
+    }], labels_dir)
+    before = prepare_module._label_hashes(labels_dir)
+    staging = tmp_path / "labels.staging-first"
+    save_labels("auto.001", [{
+        "citation_key": "k1", "groundtruth_arxiv_id": None,
+        "label_status": "auto_no_match", "source": "auto",
+    }], staging)
+
+    backup, had_automatic = prepare_module._commit_auto_labels(
+        staging, labels_dir
+    )
+    assert backup is None
+    assert had_automatic is False
+    assert (labels_dir / "automatic").exists()
+
+    prepare_module._restore_auto_labels(backup, labels_dir, had_automatic)
+
+    assert not (labels_dir / "automatic").exists()
+    assert prepare_module._label_hashes(labels_dir) == before
 
 
 def test_recover_labels_journal_discards_without_snapshot(tmp_path):
@@ -1423,7 +1497,7 @@ def test_pipeline_recovers_journal_before_overwrite_guard(tmp_path):
     tables, labels_dir = _write_pipeline_fixture(tmp_path)
     out_dir = tmp_path / "prepared"
     out_dir.mkdir()
-    (out_dir / "manifest.json").write_text("{}", encoding="utf-8")
+    run_id = "run-recovery"
     staging = labels_dir.with_name("labels.staging-test")
     save_labels("auto.999", [{
         "citation_key": "k0", "groundtruth_arxiv_id": None,
@@ -1431,8 +1505,13 @@ def test_pipeline_recovers_journal_before_overwrite_guard(tmp_path):
     }], staging)
     expected = prepare_module._combined_label_hashes(labels_dir, staging)
     prepare_module._write_commit_journal(
-        labels_dir, out_dir, staging, expected
+        labels_dir, out_dir, staging, expected, run_id=run_id
     )
+    write_json(out_dir / "manifest.json", {
+        "run_id": run_id,
+        "completion": True,
+        "labels_sha256_after": expected,
+    })
 
     with pytest.raises(FileExistsError, match="refusing to overwrite"):
         run_preparation_pipeline(

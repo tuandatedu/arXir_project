@@ -289,16 +289,23 @@ def _output_hashes(root: Path) -> dict[str, str]:
     }
 
 
-def _commit_auto_labels(staging_dir: Path, labels_dir: Path) -> Path | None:
-    """Commit automatic từ staging sang labels_dir; trả backup để rollback."""
+def _commit_auto_labels(
+    staging_dir: Path, labels_dir: Path
+) -> tuple[Path | None, bool]:
+    """Commit automatic từ staging sang labels_dir.
+
+    Trả ``(backup, had_automatic)`` để rollback đúng cả trường hợp trước đó
+    chưa hề có thư mục ``automatic`` (khi đó rollback phải xóa thư mục mới).
+    """
     src = Path(staging_dir) / "automatic"
     dest = Path(labels_dir) / "automatic"
+    had_automatic = dest.exists()
     if not src.exists():
         shutil.rmtree(staging_dir, ignore_errors=True)
-        return None
+        return None, had_automatic
     dest.parent.mkdir(parents=True, exist_ok=True)
     backup = None
-    if dest.exists():
+    if had_automatic:
         backup = dest.with_name(f"{dest.name}.bak-{_run_id()}")
         os.replace(dest, backup)
     try:
@@ -308,16 +315,23 @@ def _commit_auto_labels(staging_dir: Path, labels_dir: Path) -> Path | None:
             os.replace(backup, dest)
         raise
     shutil.rmtree(staging_dir, ignore_errors=True)
-    return backup
+    return backup, had_automatic
 
 
-def _restore_auto_labels(backup: Path | None, labels_dir: Path) -> None:
-    if backup is None or not Path(backup).exists():
-        return
+def _restore_auto_labels(
+    backup: Path | None,
+    labels_dir: Path,
+    had_automatic: bool = True,
+) -> None:
+    """Khôi phục trạng thái automatic trước commit (kể cả lần commit đầu)."""
     dest = Path(labels_dir) / "automatic"
-    if dest.exists():
+    if backup is not None and Path(backup).exists():
+        if dest.exists():
+            shutil.rmtree(dest)
+        os.replace(backup, dest)
+    elif not had_automatic and dest.exists():
+        # Trước commit chưa có automatic -> rollback là xóa thư mục vừa tạo.
         shutil.rmtree(dest)
-    os.replace(backup, dest)
 
 
 def _commit_journal_path(labels_dir: Path) -> Path:
@@ -349,15 +363,42 @@ def _recover_labels_journal(labels_dir: Path) -> None:
     if not journal.is_file():
         return
     data = read_json(journal)
-    snapshot = Path(str(data.get("snapshot_dir") or ""))
-    staging = Path(str(data.get("labels_staging") or ""))
+    snapshot_raw = str(data.get("snapshot_dir") or "").strip()
+    staging_raw = str(data.get("labels_staging") or "").strip()
+    if not snapshot_raw or not staging_raw:
+        raise RuntimeError(
+            f"Journal labels hỏng (thiếu snapshot/staging path): {journal}"
+        )
+    snapshot = Path(snapshot_raw)
+    staging = Path(staging_raw)
+    if staging.resolve() == Path(labels_dir).resolve():
+        raise RuntimeError(f"Journal labels trỏ staging trùng labels_dir: {journal}")
     expected = data.get("labels_sha256_after") or {}
-    if (snapshot / "manifest.json").is_file():
+    journal_run = str(data.get("run_id") or "")
+    manifest_path = snapshot / "manifest.json"
+    manifest: dict[str, object] = {}
+    if manifest_path.is_file():
+        try:
+            manifest = read_json(manifest_path)
+        except (OSError, ValueError):
+            manifest = {}
+    manifest_run = str(manifest.get("run_id") or "")
+    # Chỉ commit khi snapshot đã publish ĐÚNG run này. Nếu overwrite bị ngắt
+    # trước publish, manifest cũ vẫn tồn tại với run_id khác -> phải rollback,
+    # không được trộn nhãn mới vào snapshot cũ.
+    snapshot_matches = (
+        bool(journal_run)
+        and manifest.get("completion") is True
+        and manifest_run == journal_run
+        and (not expected or manifest.get("labels_sha256_after") == expected)
+    )
+    if snapshot_matches:
         backup = None
+        had_automatic = True
         if staging.exists():
-            backup = _commit_auto_labels(staging, labels_dir)
+            backup, had_automatic = _commit_auto_labels(staging, labels_dir)
         if expected and _label_hashes(labels_dir) != expected:
-            _restore_auto_labels(backup, labels_dir)
+            _restore_auto_labels(backup, labels_dir, had_automatic)
             raise RuntimeError(
                 "Recovery labels journal: hash không khớp; cần xử lý thủ công: "
                 f"{journal}"
@@ -367,7 +408,10 @@ def _recover_labels_journal(labels_dir: Path) -> None:
         LOG.warning("Đã recovery commit labels từ journal %s", journal)
     else:
         shutil.rmtree(staging, ignore_errors=True)
-        LOG.warning("Đã hủy labels staging vì snapshot chưa publish: %s", journal)
+        LOG.warning(
+            "Đã hủy labels staging vì snapshot không khớp run/completion/hash: %s",
+            journal,
+        )
     journal.unlink(missing_ok=True)
 
 
@@ -1549,10 +1593,14 @@ def _run_preparation_pipeline_impl(
         )
 
         # Audit nội dung trước publish: snapshot chỉ được publish khi PASS.
+        # Dùng labels đã archive (manual + auto của đúng run) thay vì labels live.
         from src.m3_matching.audit_snapshot import audit_prepared_snapshot
 
+        archived_labels_dir = (
+            write_dir / "source" / "labels" if archive_sources else None
+        )
         pre_audit = audit_prepared_snapshot(
-            write_dir, tables_dir, labels_dir=None,
+            write_dir, tables_dir, labels_dir=archived_labels_dir,
             verify_manifest=False,
         )
         pre_audit["staging_dir"] = str(write_dir)
@@ -1683,18 +1731,25 @@ def _run_preparation_pipeline_impl(
             f"tại {corrupt}."
         )
     labels_backup = None
+    labels_had_automatic = (Path(labels_dir) / "automatic").exists()
     if labels_staging is not None:
         try:
-            labels_backup = _commit_auto_labels(labels_staging, labels_dir)
+            labels_backup, labels_had_automatic = _commit_auto_labels(
+                labels_staging, labels_dir
+            )
             if _label_hashes(labels_dir) != labels_sha256_after:
-                _restore_auto_labels(labels_backup, labels_dir)
+                _restore_auto_labels(
+                    labels_backup, labels_dir, labels_had_automatic
+                )
                 raise RuntimeError(
                     "Labels sau commit không khớp labels_sha256_after trong manifest."
                 )
             LOG.info("Đã commit auto labels -> %s", labels_dir)
         except Exception:
             # Rollback snapshot vừa publish nếu commit labels thất bại.
-            _restore_auto_labels(labels_backup, labels_dir)
+            _restore_auto_labels(
+                labels_backup, labels_dir, labels_had_automatic
+            )
             corrupt = final_dir.with_name(
                 f"{final_dir.name}.corrupt-{run_id}"
             )
